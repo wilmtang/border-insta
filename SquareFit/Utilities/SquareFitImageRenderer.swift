@@ -2,19 +2,18 @@ import UIKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import SwiftUI
+import UniformTypeIdentifiers
+import AVFoundation
+import ImageIO
 
 struct SquareFitImageRenderer {
 
     /// Renders the final export image with the selected background at high resolution.
-    static func render(
-        image: UIImage,
-        backgroundType: BackgroundType,
-        scale: CGFloat,
-        gradientPreset: GradientPreset,
-        aspectRatio: AspectRatio,
-        exportQuality: ExportQuality
-    ) -> UIImage {
-        let exportSize = exportQuality.exportSize(for: image, aspectRatio: aspectRatio)
+    static func render(image: UIImage, settings: EditorSettings) -> UIImage {
+        let exportSize = settings.exportQuality.exportSize(
+            for: image,
+            aspectRatio: settings.aspectRatio
+        )
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
@@ -25,66 +24,37 @@ struct SquareFitImageRenderer {
             let ctx = rendererContext.cgContext
             let rect = CGRect(origin: .zero, size: exportSize)
 
-            // 1. Draw background
-            switch backgroundType {
-            case .white:
-                ctx.setFillColor(UIColor.white.cgColor)
-                ctx.fill(rect)
+            drawBackground(
+                image: image,
+                backgroundType: settings.backgroundType,
+                gradientPreset: settings.selectedGradient,
+                in: rect,
+                context: ctx
+            )
 
-            case .black:
-                ctx.setFillColor(UIColor.black.cgColor)
-                ctx.fill(rect)
-
-            case .blur:
-                drawBlurBackground(image: image, in: rect, context: ctx)
-
-            case .gradient:
-                drawGradientBackground(preset: gradientPreset, in: rect, context: ctx)
-            }
-
-            // 2. Draw foreground image (centered, scaled)
-            let scaleToFit = min(exportSize.width / image.size.width,
-                                 exportSize.height / image.size.height)
-            let finalScale = scaleToFit * scale
-            let w = image.size.width * finalScale
-            let h = image.size.height * finalScale
-            let x = (exportSize.width - w) / 2
-            let y = (exportSize.height - h) / 2
-
-            // Subtle shadow behind the image
-            ctx.setShadow(offset: CGSize(width: 0, height: 4),
-                          blur: 16,
-                          color: UIColor.black.withAlphaComponent(0.25).cgColor)
-
-            image.draw(in: CGRect(x: x, y: y, width: w, height: h))
-
-            // Reset shadow
-            ctx.setShadow(offset: .zero, blur: 0, color: nil)
+            drawForegroundImage(
+                image,
+                in: rect,
+                scale: settings.scale,
+                rotationDegrees: settings.rotationDegrees,
+                context: ctx
+            )
         }
     }
 
     static func renderJPEGFile(
         image: UIImage,
-        backgroundType: BackgroundType,
-        scale: CGFloat,
-        gradientPreset: GradientPreset,
-        aspectRatio: AspectRatio,
-        exportQuality: ExportQuality
+        settings: EditorSettings,
+        metadataEntries: [MetadataEntry],
+        keptMetadataGroups: Set<MetadataKeepGroup>
     ) throws -> URL {
-        let renderedImage = render(
-            image: image,
-            backgroundType: backgroundType,
-            scale: scale,
-            gradientPreset: gradientPreset,
-            aspectRatio: aspectRatio,
-            exportQuality: exportQuality
+        let renderedImage = render(image: image, settings: settings)
+        let data = try jpegData(
+            from: renderedImage,
+            compressionQuality: settings.exportQuality.jpegCompressionQuality,
+            metadataEntries: metadataEntries,
+            keptMetadataGroups: keptMetadataGroups
         )
-
-        guard let data = renderedImage.jpegData(
-            compressionQuality: exportQuality.jpegCompressionQuality
-        ) else {
-            throw ExportError.jpegEncodingFailed
-        }
 
         let fileURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("SquareFit-\(UUID().uuidString)")
@@ -92,6 +62,132 @@ struct SquareFitImageRenderer {
 
         try data.write(to: fileURL, options: [.atomic])
         return fileURL
+    }
+
+    // MARK: - Drawing
+
+    static func drawBackground(
+        image: UIImage?,
+        backgroundType: BackgroundType,
+        gradientPreset: GradientPreset,
+        in rect: CGRect,
+        context: CGContext
+    ) {
+        switch backgroundType {
+        case .white:
+            context.setFillColor(UIColor.white.cgColor)
+            context.fill(rect)
+
+        case .black:
+            context.setFillColor(UIColor.black.cgColor)
+            context.fill(rect)
+
+        case .blur:
+            if let image {
+                drawBlurBackground(image: image, in: rect, context: context)
+            } else {
+                context.setFillColor(UIColor.systemGray5.cgColor)
+                context.fill(rect)
+            }
+
+        case .gradient:
+            drawGradientBackground(preset: gradientPreset, in: rect, context: context)
+        }
+    }
+
+    private static func drawForegroundImage(
+        _ image: UIImage,
+        in rect: CGRect,
+        scale: CGFloat,
+        rotationDegrees: Double,
+        context: CGContext
+    ) {
+        let rotation = CGFloat(rotationDegrees * .pi / 180)
+        let rotatedBounds = rotatedBoundingSize(for: image.size, radians: rotation)
+        let scaleToFit = min(rect.width / rotatedBounds.width, rect.height / rotatedBounds.height)
+        let finalScale = scaleToFit * scale
+        let width = image.size.width * finalScale
+        let height = image.size.height * finalScale
+
+        context.saveGState()
+        context.translateBy(x: rect.midX, y: rect.midY)
+        context.rotate(by: rotation)
+        context.setShadow(
+            offset: CGSize(width: 0, height: 4),
+            blur: 16,
+            color: UIColor.black.withAlphaComponent(0.25).cgColor
+        )
+
+        image.draw(in: CGRect(x: -width / 2, y: -height / 2, width: width, height: height))
+        context.restoreGState()
+    }
+
+    // MARK: - Metadata
+
+    private static func jpegData(
+        from image: UIImage,
+        compressionQuality: CGFloat,
+        metadataEntries: [MetadataEntry],
+        keptMetadataGroups: Set<MetadataKeepGroup>
+    ) throws -> Data {
+        guard let cgImage = image.cgImage else {
+            guard let data = image.jpegData(compressionQuality: compressionQuality) else {
+                throw ExportError.jpegEncodingFailed
+            }
+            return data
+        }
+
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data,
+            UTType.jpeg.identifier as CFString,
+            1,
+            nil
+        ) else {
+            throw ExportError.jpegEncodingFailed
+        }
+
+        var properties: [String: Any] = [
+            kCGImageDestinationLossyCompressionQuality as String: compressionQuality
+        ]
+
+        if let metadata = metadataDictionary(
+            from: metadataEntries,
+            keeping: keptMetadataGroups
+        ) {
+            properties.merge(metadata) { _, new in new }
+        }
+
+        CGImageDestinationAddImage(destination, cgImage, properties as CFDictionary)
+
+        guard CGImageDestinationFinalize(destination) else {
+            throw ExportError.metadataEncodingFailed
+        }
+
+        return data as Data
+    }
+
+    private static func metadataDictionary(
+        from entries: [MetadataEntry],
+        keeping keptGroups: Set<MetadataKeepGroup>
+    ) -> [String: Any]? {
+        guard !keptGroups.isEmpty else { return nil }
+
+        var root: [String: Any] = [:]
+
+        for entry in entries where !entry.isRemoved && keptGroups.contains(entry.group) {
+            let pathParts = entry.path.split(separator: ".", maxSplits: 1).map(String.init)
+
+            if pathParts.count == 2 {
+                var nested = root[pathParts[0]] as? [String: Any] ?? [:]
+                nested[pathParts[1]] = entry.value
+                root[pathParts[0]] = nested
+            } else {
+                root[entry.path] = entry.value
+            }
+        }
+
+        return root.isEmpty ? nil : root
     }
 
     // MARK: - Blur Background
@@ -102,7 +198,6 @@ struct SquareFitImageRenderer {
         context: CGContext
     ) {
         guard let ciImage = CIImage(image: image) else {
-            // Fallback to white
             context.setFillColor(UIColor.white.cgColor)
             context.fill(rect)
             return
@@ -119,14 +214,13 @@ struct SquareFitImageRenderer {
         let blurredImage = UIImage(cgImage: cgImage)
         let scaleToFill = max(rect.width / blurredImage.size.width,
                               rect.height / blurredImage.size.height)
-        let w = blurredImage.size.width * scaleToFill
-        let h = blurredImage.size.height * scaleToFill
-        let x = (rect.width - w) / 2
-        let y = (rect.height - h) / 2
+        let width = blurredImage.size.width * scaleToFill
+        let height = blurredImage.size.height * scaleToFill
+        let x = (rect.width - width) / 2
+        let y = (rect.height - height) / 2
 
-        blurredImage.draw(in: CGRect(x: x, y: y, width: w, height: h))
+        blurredImage.draw(in: CGRect(x: x, y: y, width: width, height: height))
 
-        // Subtle brightness overlay
         context.setFillColor(UIColor(white: 1, alpha: 0.05).cgColor)
         context.fill(rect)
     }
@@ -138,8 +232,7 @@ struct SquareFitImageRenderer {
         in rect: CGRect,
         context: CGContext
     ) {
-        let uiColors = preset.uiColors
-        let cgColors = uiColors.map { $0.cgColor }
+        let cgColors = preset.uiColors.map { $0.cgColor }
         let colorSpace = CGColorSpaceCreateDeviceRGB()
 
         guard let gradient = CGGradient(
@@ -155,15 +248,261 @@ struct SquareFitImageRenderer {
             options: []
         )
     }
+
+    private static func rotatedBoundingSize(for size: CGSize, radians: CGFloat) -> CGSize {
+        let sine = abs(sin(radians))
+        let cosine = abs(cos(radians))
+
+        return CGSize(
+            width: size.width * cosine + size.height * sine,
+            height: size.width * sine + size.height * cosine
+        )
+    }
+}
+
+struct SquareFitVideoRenderer {
+
+    static func renderVideoFile(
+        videoURL: URL,
+        previewImage: UIImage?,
+        settings: EditorSettings
+    ) async throws -> URL {
+        let asset = AVAsset(url: videoURL)
+        guard let videoTrack = try await asset.loadTracks(withMediaType: .video).first else {
+            throw ExportError.videoLoadingFailed
+        }
+
+        let sourceSize = try await orientedSize(of: videoTrack)
+        let renderSize = renderSize(
+            for: sourceSize,
+            settings: settings
+        )
+        let videoComposition = makeVideoComposition(
+            asset: asset,
+            renderSize: renderSize,
+            previewImage: previewImage,
+            settings: settings
+        )
+
+        let outputURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SquareFit-Video-\(UUID().uuidString)")
+            .appendingPathExtension("mp4")
+
+        guard let exportSession = AVAssetExportSession(
+            asset: asset,
+            presetName: AVAssetExportPresetHighestQuality
+        ) else {
+            throw ExportError.videoExportFailed
+        }
+
+        exportSession.videoComposition = videoComposition
+        exportSession.shouldOptimizeForNetworkUse = true
+
+        try await exportSession.export(to: outputURL, as: .mp4)
+
+        return outputURL
+    }
+
+    private static func makeVideoComposition(
+        asset: AVAsset,
+        renderSize: CGSize,
+        previewImage: UIImage?,
+        settings: EditorSettings
+    ) -> AVMutableVideoComposition {
+        let composition = AVMutableVideoComposition(asset: asset) { request in
+            let sourceImage = request.sourceImage
+            let renderRect = CGRect(origin: .zero, size: renderSize)
+            let background = backgroundImage(
+                for: settings.backgroundType,
+                gradientPreset: settings.selectedGradient,
+                sourceImage: sourceImage,
+                previewImage: previewImage,
+                renderRect: renderRect
+            )
+            let foreground = foregroundImage(
+                from: sourceImage,
+                renderRect: renderRect,
+                scale: settings.scale,
+                rotationDegrees: settings.rotationDegrees
+            )
+
+            request.finish(
+                with: foreground.composited(over: background).cropped(to: renderRect),
+                context: nil
+            )
+        }
+
+        composition.renderSize = renderSize
+        composition.frameDuration = CMTime(value: 1, timescale: 30)
+        return composition
+    }
+
+    private static func backgroundImage(
+        for backgroundType: BackgroundType,
+        gradientPreset: GradientPreset,
+        sourceImage: CIImage,
+        previewImage: UIImage?,
+        renderRect: CGRect
+    ) -> CIImage {
+        switch backgroundType {
+        case .white:
+            return CIImage(color: CIColor(color: UIColor.white)).cropped(to: renderRect)
+        case .black:
+            return CIImage(color: CIColor(color: UIColor.black)).cropped(to: renderRect)
+        case .gradient:
+            let colors = gradientPreset.uiColors
+            let filter = CIFilter.linearGradient()
+            filter.point0 = CGPoint(x: renderRect.minX, y: renderRect.minY)
+            filter.point1 = CGPoint(x: renderRect.maxX, y: renderRect.maxY)
+            filter.color0 = CIColor(color: colors.first ?? .systemBlue)
+            filter.color1 = CIColor(color: colors.last ?? .systemPurple)
+            let fallback = CIImage(color: CIColor(color: UIColor.systemGray))
+            return (filter.outputImage ?? fallback).cropped(to: renderRect)
+        case .blur:
+            let imageForBlur = CIImage(image: previewImage ?? UIImage()) ?? sourceImage
+            let filledImage = scaleToFill(imageForBlur, in: renderRect)
+            return filledImage
+                .clampedToExtent()
+                .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 50])
+                .cropped(to: renderRect)
+        }
+    }
+
+    private static func foregroundImage(
+        from sourceImage: CIImage,
+        renderRect: CGRect,
+        scale: CGFloat,
+        rotationDegrees: Double
+    ) -> CIImage {
+        let sourceExtent = sourceImage.extent
+        let centered = sourceImage.transformed(
+            by: CGAffineTransform(
+                translationX: -sourceExtent.midX,
+                y: -sourceExtent.midY
+            )
+        )
+        let rotated = centered.transformed(
+            by: CGAffineTransform(rotationAngle: CGFloat(rotationDegrees * .pi / 180))
+        )
+        let rotatedExtent = rotated.extent
+        let fitScale = min(
+            renderRect.width / rotatedExtent.width,
+            renderRect.height / rotatedExtent.height
+        ) * scale
+
+        let scaled = rotated.transformed(
+            by: CGAffineTransform(scaleX: fitScale, y: fitScale)
+        )
+        let scaledExtent = scaled.extent
+
+        return scaled.transformed(
+            by: CGAffineTransform(
+                translationX: renderRect.midX - scaledExtent.midX,
+                y: renderRect.midY - scaledExtent.midY
+            )
+        )
+    }
+
+    private static func scaleToFill(_ image: CIImage, in rect: CGRect) -> CIImage {
+        let extent = image.extent
+        guard extent.width > 0, extent.height > 0 else {
+            return CIImage(color: CIColor(color: UIColor.systemGray)).cropped(to: rect)
+        }
+
+        let scale = max(rect.width / extent.width, rect.height / extent.height)
+        let scaled = image
+            .transformed(by: CGAffineTransform(translationX: -extent.midX, y: -extent.midY))
+            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let scaledExtent = scaled.extent
+
+        return scaled.transformed(
+            by: CGAffineTransform(
+                translationX: rect.midX - scaledExtent.midX,
+                y: rect.midY - scaledExtent.midY
+            )
+        )
+    }
+
+    private static func renderSize(for sourceSize: CGSize, settings: EditorSettings) -> CGSize {
+        let baseSize = settings.aspectRatio.instagramExportSize
+        let sourcePreservingSize = sourcePreservingExportSize(
+            sourceSize: sourceSize,
+            targetRatio: settings.aspectRatio.value
+        )
+
+        switch settings.exportQuality {
+        case .instagram:
+            return baseSize
+        case .high:
+            let multiplier = min(
+                2,
+                max(
+                    1,
+                    min(
+                        sourcePreservingSize.width / baseSize.width,
+                        sourcePreservingSize.height / baseSize.height
+                    )
+                )
+            )
+            return baseSize.scaled(by: multiplier).roundedToPixels
+        case .original:
+            return sourcePreservingSize
+        }
+    }
+
+    private static func sourcePreservingExportSize(
+        sourceSize: CGSize,
+        targetRatio: CGFloat
+    ) -> CGSize {
+        guard sourceSize.width > 0, sourceSize.height > 0 else {
+            return CGSize(width: 1080, height: 1080)
+        }
+
+        let sourceRatio = sourceSize.width / sourceSize.height
+
+        if sourceRatio > targetRatio {
+            return CGSize(
+                width: sourceSize.width,
+                height: sourceSize.width / targetRatio
+            ).roundedToPixels
+        } else {
+            return CGSize(
+                width: sourceSize.height * targetRatio,
+                height: sourceSize.height
+            ).roundedToPixels
+        }
+    }
+
+    private static func orientedSize(of track: AVAssetTrack) async throws -> CGSize {
+        let naturalSize = try await track.load(.naturalSize)
+        let preferredTransform = try await track.load(.preferredTransform)
+        let transformedSize = naturalSize.applying(preferredTransform)
+        return CGSize(width: abs(transformedSize.width), height: abs(transformedSize.height))
+    }
 }
 
 enum ExportError: LocalizedError {
     case jpegEncodingFailed
+    case metadataEncodingFailed
+    case mediaLoadingFailed
+    case noMediaSelected
+    case videoLoadingFailed
+    case videoExportFailed
 
     var errorDescription: String? {
         switch self {
         case .jpegEncodingFailed:
             return "The image could not be encoded as a JPEG."
+        case .metadataEncodingFailed:
+            return "The image metadata could not be written."
+        case .mediaLoadingFailed:
+            return "The selected media could not be loaded."
+        case .noMediaSelected:
+            return "Choose a photo or video before exporting."
+        case .videoLoadingFailed:
+            return "The selected video could not be read."
+        case .videoExportFailed:
+            return "The video could not be exported."
         }
     }
 }

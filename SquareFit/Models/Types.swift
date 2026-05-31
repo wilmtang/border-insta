@@ -3,7 +3,7 @@ import UIKit
 
 // MARK: - Background Type
 
-enum BackgroundType: String, CaseIterable, Identifiable {
+enum BackgroundType: String, CaseIterable, Identifiable, Codable {
     case white, black, blur, gradient
 
     var id: String { rawValue }
@@ -24,10 +24,14 @@ enum BackgroundType: String, CaseIterable, Identifiable {
 
 // MARK: - Gradient Presets
 
-enum GradientPreset: String, CaseIterable, Identifiable {
+enum GradientPreset: String, CaseIterable, Identifiable, Codable {
     case sunset, ocean, lavender, peach, forest, midnight
 
     var id: String { rawValue }
+
+    var label: String {
+        rawValue.capitalized
+    }
 
     var colors: [Color] {
         switch self {
@@ -47,18 +51,26 @@ enum GradientPreset: String, CaseIterable, Identifiable {
 
 // MARK: - Aspect Ratio
 
-enum AspectRatio: String, CaseIterable, Identifiable {
+enum AspectRatio: String, CaseIterable, Identifiable, Codable {
     case square = "1:1"
     case portrait = "4:5"
+    case classicPortrait = "3:4"
+    case classicLandscape = "4:3"
     case landscape = "16:9"
+    case story = "9:16"
+    case tall = "6:16"
 
     var id: String { rawValue }
 
     var value: CGFloat {
         switch self {
-        case .square:    return 1.0
-        case .portrait:  return 4.0 / 5.0
-        case .landscape: return 16.0 / 9.0
+        case .square:           return 1.0
+        case .portrait:         return 4.0 / 5.0
+        case .classicPortrait:  return 3.0 / 4.0
+        case .classicLandscape: return 4.0 / 3.0
+        case .landscape:        return 16.0 / 9.0
+        case .story:            return 9.0 / 16.0
+        case .tall:             return 6.0 / 16.0
         }
     }
 
@@ -68,9 +80,13 @@ enum AspectRatio: String, CaseIterable, Identifiable {
 
     var instagramExportSize: CGSize {
         switch self {
-        case .square:    return CGSize(width: 1080, height: 1080)
-        case .portrait:  return CGSize(width: 1080, height: 1350)
-        case .landscape: return CGSize(width: 1080, height: 608)
+        case .square:           return CGSize(width: 1080, height: 1080)
+        case .portrait:         return CGSize(width: 1080, height: 1350)
+        case .classicPortrait:  return CGSize(width: 1080, height: 1440)
+        case .classicLandscape: return CGSize(width: 1080, height: 810)
+        case .landscape:        return CGSize(width: 1080, height: 608)
+        case .story:            return CGSize(width: 1080, height: 1920)
+        case .tall:             return CGSize(width: 1080, height: 2880)
         }
     }
 
@@ -99,7 +115,7 @@ enum AspectRatio: String, CaseIterable, Identifiable {
 
 // MARK: - Export Quality
 
-enum ExportQuality: String, CaseIterable, Identifiable {
+enum ExportQuality: String, CaseIterable, Identifiable, Codable {
     case instagram
     case high
     case original
@@ -164,6 +180,194 @@ enum ExportQuality: String, CaseIterable, Identifiable {
     }
 }
 
+// MARK: - Saved Edits
+
+struct EditorSettings: Codable, Equatable {
+    var backgroundType: BackgroundType = .white
+    var selectedGradient: GradientPreset = .sunset
+    var scale: CGFloat = 0.85
+    var aspectRatio: AspectRatio = .square
+    var exportQuality: ExportQuality = .instagram
+    var rotationDegrees: Double = 0
+    var livePhotoKeyFramePosition: Double = 0
+
+    var summaryItems: [String] {
+        [
+            "Background: \(backgroundType == .gradient ? selectedGradient.label : backgroundType.label)",
+            "Scale: \(Int(scale * 100))%",
+            "Ratio: \(aspectRatio.rawValue)",
+            "Rotate: \(Int(rotationDegrees)) deg",
+            "Quality: \(exportQuality.label)"
+        ]
+    }
+}
+
+struct BatchPreset: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var name: String
+    var createdAt: Date = Date()
+    var updatedAt: Date = Date()
+    var settings: EditorSettings
+
+    var subtitle: String {
+        settings.summaryItems.joined(separator: " · ")
+    }
+}
+
+struct ExportedAssetBundle: Identifiable, Equatable {
+    let id = UUID()
+    let urls: [URL]
+}
+
+enum EditableMediaKind: String {
+    case image
+    case video
+}
+
+// MARK: - App Settings
+
+enum AppTextSize: String, CaseIterable, Identifiable, Codable {
+    case system
+    case large
+    case extraLarge
+    case accessibility
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .system: return "System"
+        case .large: return "Large"
+        case .extraLarge: return "Extra Large"
+        case .accessibility: return "Accessibility"
+        }
+    }
+
+    var dynamicTypeSize: DynamicTypeSize? {
+        switch self {
+        case .system: return nil
+        case .large: return .large
+        case .extraLarge: return .xxLarge
+        case .accessibility: return .accessibility2
+        }
+    }
+}
+
+enum MetadataKeepGroup: String, CaseIterable, Identifiable, Codable {
+    case captureDate
+    case camera
+    case lens
+    case exposure
+    case gps
+    case dimensions
+    case colorProfile
+    case software
+    case other
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .captureDate: return "Capture Date"
+        case .camera: return "Camera Make & Model"
+        case .lens: return "Lens"
+        case .exposure: return "Exposure"
+        case .gps: return "Location GPS"
+        case .dimensions: return "Dimensions"
+        case .colorProfile: return "Color Profile"
+        case .software: return "Software"
+        case .other: return "Other EXIF"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .captureDate: return "Original date and time fields"
+        case .camera: return "Manufacturer, model, and device fields"
+        case .lens: return "Lens model and focal length details"
+        case .exposure: return "ISO, aperture, shutter, and flash"
+        case .gps: return "Latitude, longitude, altitude, and direction"
+        case .dimensions: return "Pixel size and orientation metadata"
+        case .colorProfile: return "Color model and profile information"
+        case .software: return "Creator app and software tags"
+        case .other: return "Any remaining metadata entries"
+        }
+    }
+
+    static func group(for path: String) -> MetadataKeepGroup {
+        let lowercasedPath = path.lowercased()
+
+        if lowercasedPath.contains("{gps}") {
+            return .gps
+        }
+
+        if lowercasedPath.contains("datetime") ||
+            lowercasedPath.contains("date") ||
+            lowercasedPath.contains("offsettime") {
+            return .captureDate
+        }
+
+        if lowercasedPath.contains("make") ||
+            lowercasedPath.contains("model") ||
+            lowercasedPath.contains("camera") {
+            return .camera
+        }
+
+        if lowercasedPath.contains("lens") ||
+            lowercasedPath.contains("focallength") {
+            return .lens
+        }
+
+        if lowercasedPath.contains("exposure") ||
+            lowercasedPath.contains("fnumber") ||
+            lowercasedPath.contains("ispeed") ||
+            lowercasedPath.contains("iso") ||
+            lowercasedPath.contains("flash") ||
+            lowercasedPath.contains("brightness") ||
+            lowercasedPath.contains("metering") ||
+            lowercasedPath.contains("aperture") ||
+            lowercasedPath.contains("shutter") {
+            return .exposure
+        }
+
+        if lowercasedPath.contains("pixel") ||
+            lowercasedPath.contains("orientation") ||
+            lowercasedPath.contains("width") ||
+            lowercasedPath.contains("height") {
+            return .dimensions
+        }
+
+        if lowercasedPath.contains("color") ||
+            lowercasedPath.contains("profile") {
+            return .colorProfile
+        }
+
+        if lowercasedPath.contains("software") ||
+            lowercasedPath.contains("hostcomputer") {
+            return .software
+        }
+
+        return .other
+    }
+}
+
+struct MetadataEntry: Identifiable, Codable, Equatable {
+    var id: String { path }
+    var path: String
+    var label: String
+    var value: String
+    var group: MetadataKeepGroup
+    var isRemoved: Bool = false
+}
+
+struct AppPreferences: Codable, Equatable {
+    var showGridOverlay = false
+    var showInfoButton = true
+    var enableLivePhotoKeyFramePicker = false
+    var textSize: AppTextSize = .system
+    var keptMetadataGroups: Set<MetadataKeepGroup> = []
+}
+
 // MARK: - Image Metrics
 
 extension UIImage {
@@ -172,7 +376,7 @@ extension UIImage {
     }
 }
 
-private extension CGSize {
+extension CGSize {
     var roundedToPixels: CGSize {
         CGSize(width: max(1, width.rounded()), height: max(1, height.rounded()))
     }
