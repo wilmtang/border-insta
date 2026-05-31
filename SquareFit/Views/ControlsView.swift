@@ -2,32 +2,117 @@ import SwiftUI
 
 struct ControlsView: View {
     @Bindable var viewModel: EditorViewModel
+    @State private var selectedPanel: EditControlPanel = .output
 
     var body: some View {
-        VStack(spacing: 24) {
-            backgroundTypeSection
-
-            if viewModel.backgroundType == .gradient {
-                gradientSection
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-
-            scaleSection
-            rotationSection
-            aspectRatioSection
-
-            if viewModel.preferences.enableLivePhotoKeyFramePicker && viewModel.isLivePhoto {
-                LivePhotoKeyFrameSelector(viewModel: viewModel)
-            }
-
-            qualitySection
+        VStack(spacing: 16) {
+            outputModeSection
+            controlPanelBar
+            panelContent
             savePresetSection
         }
-        .padding(20)
+        .padding(16)
         .glassPanel()
+        .onChange(of: viewModel.outputMode) {
+            guard availablePanels.contains(selectedPanel) else {
+                selectedPanel = .output
+                return
+            }
+        }
+        .onChange(of: viewModel.selectedMediaKind) {
+            guard availablePanels.contains(selectedPanel) else {
+                selectedPanel = .output
+                return
+            }
+        }
     }
 
     // MARK: - Sections
+
+    private var availablePanels: [EditControlPanel] {
+        var panels: [EditControlPanel] = [.output]
+
+        if viewModel.outputMode == .framed {
+            panels += [.background, .fit, .ratio]
+        }
+
+        panels.append(.hdr)
+
+        if viewModel.selectedMediaKind == .video ||
+            (viewModel.preferences.enableLivePhotoKeyFramePicker && viewModel.isLivePhoto) {
+            panels.append(.frame)
+        }
+
+        return panels
+    }
+
+    private var outputModeSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Output", systemImage: "square.and.arrow.up")
+                .font(.subheadline)
+                .fontWeight(.semibold)
+                .foregroundStyle(.secondary)
+
+            Picker("Output Mode", selection: $viewModel.outputMode) {
+                ForEach(ExportMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            Text(viewModel.outputMode.detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var controlPanelBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(availablePanels) { panel in
+                    EditControlPanelButton(
+                        panel: panel,
+                        isSelected: selectedPanel == panel
+                    ) {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                            selectedPanel = panel
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 2)
+            .padding(.vertical, 4)
+        }
+        .scrollClipDisabled()
+    }
+
+    @ViewBuilder
+    private var panelContent: some View {
+        switch selectedPanel {
+        case .output:
+            qualitySection
+        case .background:
+            VStack(spacing: 18) {
+                backgroundTypeSection
+
+                if viewModel.backgroundType == .gradient {
+                    gradientSection
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+        case .fit:
+            VStack(spacing: 18) {
+                scaleSection
+                rotationSection
+            }
+        case .ratio:
+            aspectRatioSection
+        case .hdr:
+            hdrSection
+        case .frame:
+            frameSection
+        }
+    }
 
     private var backgroundTypeSection: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -181,7 +266,8 @@ struct ControlsView: View {
 
                 Text(viewModel.exportQuality.resolutionText(
                     for: viewModel.selectedPreviewImage,
-                    aspectRatio: viewModel.aspectRatio
+                    aspectRatio: viewModel.aspectRatio,
+                    outputMode: viewModel.outputMode
                 ))
                 .font(.caption)
                 .fontWeight(.semibold)
@@ -201,6 +287,46 @@ struct ControlsView: View {
             Text(viewModel.exportQuality.detail)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+
+            Label(viewModel.estimatedExportSizeText, systemImage: "externaldrive")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var hdrSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("HDR / Brightness", systemImage: "sun.max")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Text("\(viewModel.hdrBoost > 0 ? "+" : "")\(String(format: "%.1f", viewModel.hdrBoost)) EV")
+                    .font(.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.blue)
+                    .monospacedDigit()
+            }
+
+            Slider(value: $viewModel.hdrBoost, in: -1.0...1.0, step: 0.1)
+                .tint(.orange)
+                .accessibilityLabel("HDR brightness adjustment")
+
+            Text("Original Frame exports preserve source video dynamic range when no visual adjustment is applied. Use this slider only when you want to brighten or tame highlights.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var frameSection: some View {
+        if viewModel.selectedMediaKind == .video {
+            VideoFrameSelector(viewModel: viewModel)
+        } else if viewModel.preferences.enableLivePhotoKeyFramePicker && viewModel.isLivePhoto {
+            LivePhotoKeyFrameSelector(viewModel: viewModel)
         }
     }
 
@@ -208,13 +334,79 @@ struct ControlsView: View {
         Button {
             viewModel.saveCurrentPreset()
         } label: {
-            Label("Save Current Edit as Batch Setting", systemImage: "tray.and.arrow.down")
+            Label("Save Current Settings for Batch", systemImage: "tray.and.arrow.down")
                 .font(.subheadline)
                 .fontWeight(.semibold)
                 .frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
+    }
+}
+
+private enum EditControlPanel: String, CaseIterable, Identifiable {
+    case output
+    case background
+    case fit
+    case ratio
+    case hdr
+    case frame
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .output: return "Output"
+        case .background: return "Background"
+        case .fit: return "Fit"
+        case .ratio: return "Ratio"
+        case .hdr: return "HDR"
+        case .frame: return "Frame"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .output: return "slider.horizontal.3"
+        case .background: return "paintpalette"
+        case .fit: return "crop.rotate"
+        case .ratio: return "aspectratio"
+        case .hdr: return "sun.max"
+        case .frame: return "film"
+        }
+    }
+}
+
+private struct EditControlPanelButton: View {
+    let panel: EditControlPanel
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: panel.icon)
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 30, height: 24)
+
+                Text(panel.label)
+                    .font(.caption2)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+            }
+            .foregroundStyle(isSelected ? .white : .primary)
+            .frame(width: 76, height: 62)
+            .background(isSelected ? Color.blue : Color.primary.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(isSelected ? Color.blue : Color.primary.opacity(0.08), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(panel.label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -383,6 +575,67 @@ private struct AspectRatioButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Aspect ratio \(ratio.rawValue)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct VideoFrameSelector: View {
+    @Bindable var viewModel: EditorViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Video Frame Export", systemImage: "film")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                if viewModel.isLoadingVideoFrame {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Text(viewModel.videoFrameTimestampText)
+                        .font(.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.blue)
+                        .monospacedDigit()
+                }
+            }
+
+            Slider(value: $viewModel.videoFramePosition, in: 0...1, step: 0.001)
+                .tint(.blue)
+                .accessibilityLabel("Video frame position")
+                .onChange(of: viewModel.videoFramePosition) {
+                    Task { await viewModel.refreshVideoFramePreview() }
+                }
+
+            HStack(spacing: 12) {
+                Button {
+                    Task { await viewModel.refreshVideoFramePreview() }
+                } label: {
+                    Label("Preview Frame", systemImage: "eye")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .disabled(viewModel.isLoadingVideoFrame)
+
+                Button {
+                    Task { await viewModel.exportCurrentVideoFrame() }
+                } label: {
+                    Label("Export Image", systemImage: "photo")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(viewModel.isExporting || viewModel.isLoadingVideoFrame)
+            }
+
+            Text("The exported still uses the current output mode and quality setting.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 

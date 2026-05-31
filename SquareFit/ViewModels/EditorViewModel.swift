@@ -7,6 +7,7 @@ import CoreTransferable
 import UniformTypeIdentifiers
 import AVFoundation
 import ImageIO
+import CoreLocation
 
 struct PickedMovie: Transferable {
     let url: URL
@@ -43,9 +44,15 @@ final class EditorViewModel {
     var selectedImage: UIImage?
     var selectedVideoURL: URL?
     var selectedVideoThumbnail: UIImage?
+    var selectedVideoDuration: Double?
     var originalImageData: Data?
     var blurredPreview: UIImage?
     var metadataEntries: [MetadataEntry] = []
+
+    // MARK: - Video Frame State
+
+    var videoFramePosition = 0.05
+    var isLoadingVideoFrame = false
 
     // MARK: - Live Photo State
 
@@ -57,12 +64,14 @@ final class EditorViewModel {
 
     // MARK: - Editor State
 
+    var outputMode: ExportMode = .framed
     var backgroundType: BackgroundType = .white
     var selectedGradient: GradientPreset = .sunset
     var scale: CGFloat = 0.85
     var aspectRatio: AspectRatio = .square
-    var exportQuality: ExportQuality = .instagram
+    var exportQuality: ExportQuality = .original
     var rotationDegrees: Double = 0
+    var hdrBoost: Double = 0
 
     // MARK: - Persistent State
 
@@ -94,15 +103,83 @@ final class EditorViewModel {
         selectedImage ?? selectedVideoThumbnail
     }
 
+    var previewAspectRatio: CGFloat {
+        guard outputMode == .original,
+              let image = selectedPreviewImage,
+              image.size.height > 0 else {
+            return aspectRatio.value
+        }
+
+        return max(0.1, image.size.width / image.size.height)
+    }
+
+    var videoFrameTimestampText: String {
+        guard let selectedVideoDuration else { return "Frame" }
+        return Self.formattedTimestamp(seconds: selectedVideoDuration * videoFramePosition)
+    }
+
+    var estimatedExportSizeText: String {
+        guard hasSelectedMedia else { return "Estimate appears after selecting media" }
+
+        if let selectedVideoURL,
+           let sourceBytes = try? selectedVideoURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+            guard outputMode == .framed || abs(hdrBoost) >= 0.01,
+                  let thumbnail = selectedVideoThumbnail else {
+                return "About \(Self.byteCountText(Int64(sourceBytes)))"
+            }
+
+            let sourcePixels = max(1, thumbnail.pixelDimensions.width * thumbnail.pixelDimensions.height)
+            let targetSize = exportQuality.exportSize(
+                for: thumbnail,
+                aspectRatio: aspectRatio,
+                outputMode: outputMode
+            )
+            let targetPixels = max(1, targetSize.width * targetSize.height)
+            let multiplier = max(0.35, min(2.5, targetPixels / sourcePixels))
+            return "About \(Self.byteCountText(Int64(CGFloat(sourceBytes) * multiplier)))"
+        }
+
+        if let image = selectedPreviewImage {
+            let size = exportQuality.exportSize(
+                for: image,
+                aspectRatio: aspectRatio,
+                outputMode: outputMode
+            )
+            let pixelCount = max(1, size.width * size.height)
+            let bytesPerPixel: CGFloat
+
+            switch exportQuality {
+            case .instagram: bytesPerPixel = 0.32
+            case .high: bytesPerPixel = 0.48
+            case .original: bytesPerPixel = 0.62
+            }
+
+            let estimatedBytes = Int64(pixelCount * bytesPerPixel)
+
+            if outputMode == .original,
+               exportQuality == .original,
+               abs(hdrBoost) < 0.01,
+               let originalImageData {
+                return "About \(Self.byteCountText(Int64(originalImageData.count)))"
+            }
+
+            return "About \(Self.byteCountText(estimatedBytes))"
+        }
+
+        return "Estimate unavailable"
+    }
+
     var currentSettings: EditorSettings {
         EditorSettings(
+            outputMode: outputMode,
             backgroundType: backgroundType,
             selectedGradient: selectedGradient,
             scale: scale,
             aspectRatio: aspectRatio,
             exportQuality: exportQuality,
             rotationDegrees: rotationDegrees,
-            livePhotoKeyFramePosition: livePhotoKeyFramePosition
+            livePhotoKeyFramePosition: livePhotoKeyFramePosition,
+            hdrBoost: hdrBoost
         )
     }
 
@@ -143,15 +220,17 @@ final class EditorViewModel {
         exportedBundle = nil
         exportErrorMessage = nil
         resetLivePhotoState()
+        resetVideoFrameState()
 
         if isVideoItem(item),
            let pickedMovie = try await item.loadTransferable(type: PickedMovie.self) {
             selectedMediaKind = .video
             selectedVideoURL = pickedMovie.url
             selectedVideoThumbnail = try await Self.videoThumbnail(from: pickedMovie.url)
+            selectedVideoDuration = try await Self.videoDuration(from: pickedMovie.url)
             selectedImage = nil
             originalImageData = nil
-            metadataEntries = []
+            metadataEntries = await VideoMetadataReader.entries(from: pickedMovie.url)
             generateBlurPreview(from: selectedVideoThumbnail)
             return
         }
@@ -165,6 +244,7 @@ final class EditorViewModel {
         selectedImage = uiImage
         selectedVideoURL = nil
         selectedVideoThumbnail = nil
+        selectedVideoDuration = nil
         originalImageData = data
         metadataEntries = ImageMetadataReader.entries(from: data)
         generateBlurPreview(from: uiImage)
@@ -177,6 +257,7 @@ final class EditorViewModel {
     // MARK: - Presets
 
     func apply(settings: EditorSettings) {
+        outputMode = settings.outputMode
         backgroundType = settings.backgroundType
         selectedGradient = settings.selectedGradient
         scale = settings.scale
@@ -184,6 +265,7 @@ final class EditorViewModel {
         exportQuality = settings.exportQuality
         rotationDegrees = settings.rotationDegrees
         livePhotoKeyFramePosition = settings.livePhotoKeyFramePosition
+        hdrBoost = settings.hdrBoost
     }
 
     func saveCurrentPreset(named name: String? = nil) {
@@ -259,7 +341,8 @@ final class EditorViewModel {
             return try await SquareFitVideoRenderer.renderVideoFile(
                 videoURL: selectedVideoURL,
                 previewImage: previewImage,
-                settings: settings
+                settings: settings,
+                metadataEntries: metadataEntries
             )
         }
 
@@ -285,10 +368,12 @@ final class EditorViewModel {
                 if isVideoItem(item),
                    let pickedMovie = try await item.loadTransferable(type: PickedMovie.self) {
                     let thumbnail = try? await Self.videoThumbnail(from: pickedMovie.url)
+                    let metadataEntries = await VideoMetadataReader.entries(from: pickedMovie.url)
                     let url = try await SquareFitVideoRenderer.renderVideoFile(
                         videoURL: pickedMovie.url,
                         previewImage: thumbnail,
-                        settings: settings
+                        settings: settings,
+                        metadataEntries: metadataEntries
                     )
                     outputURLs.append(url)
                     continue
@@ -333,6 +418,134 @@ final class EditorViewModel {
 
     func rotateCounterClockwise() {
         rotationDegrees = normalizedRotation(rotationDegrees - 90)
+    }
+
+    // MARK: - Video Frames
+
+    func refreshVideoFramePreview() async {
+        guard let selectedVideoURL, selectedMediaKind == .video else { return }
+
+        isLoadingVideoFrame = true
+        defer { isLoadingVideoFrame = false }
+
+        do {
+            let frame = try await Self.videoThumbnail(
+                from: selectedVideoURL,
+                at: videoFramePosition
+            )
+            selectedVideoThumbnail = frame
+            generateBlurPreview(from: frame)
+        } catch {
+            exportErrorMessage = error.localizedDescription
+        }
+    }
+
+    func exportCurrentVideoFrame() async {
+        guard let selectedVideoURL, !isExporting else { return }
+
+        isExporting = true
+        exportErrorMessage = nil
+        defer { isExporting = false }
+
+        do {
+            let frame = try await Self.videoThumbnail(
+                from: selectedVideoURL,
+                at: videoFramePosition
+            )
+            let settings = currentSettings
+
+            let fileURL = try await Task.detached(priority: .userInitiated) {
+                try SquareFitImageRenderer.renderJPEGFile(
+                    image: frame,
+                    settings: settings,
+                    metadataEntries: [],
+                    keptMetadataGroups: []
+                )
+            }.value
+
+            exportedBundle = ExportedAssetBundle(urls: [fileURL])
+        } catch {
+            exportErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func resetVideoFrameState() {
+        selectedVideoDuration = nil
+        videoFramePosition = 0.05
+        isLoadingVideoFrame = false
+    }
+
+    // MARK: - Metadata Editing
+
+    var metadataLocationCoordinate: CLLocationCoordinate2D? {
+        if let iso6709Entry = metadataEntries.first(where: {
+            !$0.isRemoved && $0.path.localizedCaseInsensitiveContains("iso6709")
+        }),
+        let coordinate = Self.coordinate(fromISO6709: iso6709Entry.value) {
+            return coordinate
+        }
+
+        guard let latitude = metadataCoordinateValue(
+            names: ["latitude", "gpslatitude"],
+            refNames: ["latituderef", "gpslatituderef"]
+        ),
+        let longitude = metadataCoordinateValue(
+            names: ["longitude", "gpslongitude"],
+            refNames: ["longituderef", "gpslongituderef"]
+        ) else {
+            return nil
+        }
+
+        return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+
+    func setMetadataLocation(latitude: Double, longitude: Double) {
+        let clampedLatitude = min(90, max(-90, latitude))
+        let clampedLongitude = min(180, max(-180, longitude))
+
+        if selectedMediaKind == .video {
+            upsertMetadataEntry(
+                path: "Video.com.apple.quicktime.location.ISO6709",
+                label: "Location ISO6709",
+                value: Self.iso6709String(latitude: clampedLatitude, longitude: clampedLongitude),
+                group: .gps,
+                metadataIdentifier: AVMetadataIdentifier.quickTimeMetadataLocationISO6709.rawValue
+            )
+            sortMetadataEntries()
+            return
+        }
+
+        upsertMetadataEntry(
+            path: "{GPS}.LatitudeRef",
+            label: "Latitude Ref",
+            value: clampedLatitude >= 0 ? "N" : "S",
+            group: .gps
+        )
+        upsertMetadataEntry(
+            path: "{GPS}.Latitude",
+            label: "Latitude",
+            value: String(format: "%.6f", abs(clampedLatitude)),
+            group: .gps
+        )
+        upsertMetadataEntry(
+            path: "{GPS}.LongitudeRef",
+            label: "Longitude Ref",
+            value: clampedLongitude >= 0 ? "E" : "W",
+            group: .gps
+        )
+        upsertMetadataEntry(
+            path: "{GPS}.Longitude",
+            label: "Longitude",
+            value: String(format: "%.6f", abs(clampedLongitude)),
+            group: .gps
+        )
+        sortMetadataEntries()
+    }
+
+    func removeMetadataLocation() {
+        for index in metadataEntries.indices where metadataEntries[index].group == .gps {
+            metadataEntries[index].isRemoved = true
+        }
     }
 
     // MARK: - Live Photo
@@ -434,16 +647,20 @@ final class EditorViewModel {
         selectedImage = nil
         selectedVideoURL = nil
         selectedVideoThumbnail = nil
+        selectedVideoDuration = nil
         originalImageData = nil
         blurredPreview = nil
         metadataEntries = []
         resetLivePhotoState()
+        resetVideoFrameState()
+        outputMode = .framed
         backgroundType = .white
         selectedGradient = .sunset
         scale = 0.85
         aspectRatio = .square
-        exportQuality = .instagram
+        exportQuality = .original
         rotationDegrees = 0
+        hdrBoost = 0
         exportedBundle = nil
         exportErrorMessage = nil
         batchProgressText = nil
@@ -476,6 +693,125 @@ final class EditorViewModel {
     private func normalizedRotation(_ degrees: Double) -> Double {
         let normalized = degrees.truncatingRemainder(dividingBy: 360)
         return normalized < 0 ? normalized + 360 : normalized
+    }
+
+    private func metadataCoordinateValue(names: [String], refNames: [String]) -> Double? {
+        guard let valueEntry = metadataEntries.first(where: { entry in
+            let normalizedPath = Self.normalizedMetadataPath(entry.path)
+            return !entry.isRemoved && names.contains { normalizedPath.hasSuffix($0) }
+        }),
+        let rawValue = Double(valueEntry.value.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return nil
+        }
+
+        let ref = metadataEntries.first { entry in
+            let normalizedPath = Self.normalizedMetadataPath(entry.path)
+            return !entry.isRemoved && refNames.contains { normalizedPath.hasSuffix($0) }
+        }?.value.uppercased()
+
+        if ref == "S" || ref == "W" {
+            return -abs(rawValue)
+        }
+
+        return rawValue
+    }
+
+    private func upsertMetadataEntry(
+        path: String,
+        label: String,
+        value: String,
+        group: MetadataKeepGroup,
+        metadataIdentifier: String? = nil
+    ) {
+        if let index = metadataEntries.firstIndex(where: { $0.path == path }) {
+            metadataEntries[index].value = value
+            metadataEntries[index].isRemoved = false
+            if let metadataIdentifier {
+                metadataEntries[index].metadataIdentifier = metadataIdentifier
+            }
+            return
+        }
+
+        metadataEntries.append(
+            MetadataEntry(
+                path: path,
+                label: label,
+                value: value,
+                group: group,
+                isRemoved: false,
+                metadataIdentifier: metadataIdentifier
+            )
+        )
+    }
+
+    private func sortMetadataEntries() {
+        metadataEntries.sort(by: Self.metadataSort)
+    }
+
+    private static func metadataSort(_ lhs: MetadataEntry, _ rhs: MetadataEntry) -> Bool {
+        if lhs.displayPriority != rhs.displayPriority {
+            return lhs.displayPriority < rhs.displayPriority
+        }
+
+        if lhs.group.label != rhs.group.label {
+            return lhs.group.label < rhs.group.label
+        }
+
+        return lhs.label < rhs.label
+    }
+
+    private static func normalizedMetadataPath(_ path: String) -> String {
+        path
+            .replacingOccurrences(of: "{", with: "")
+            .replacingOccurrences(of: "}", with: "")
+            .replacingOccurrences(of: ".", with: "")
+            .replacingOccurrences(of: "_", with: "")
+            .lowercased()
+    }
+
+    private static func coordinate(fromISO6709 value: String) -> CLLocationCoordinate2D? {
+        let trimmed = value.trimmingCharacters(in: CharacterSet(charactersIn: "/").union(.whitespacesAndNewlines))
+        guard !trimmed.isEmpty else { return nil }
+
+        var components: [Double] = []
+        var current = ""
+
+        for character in trimmed {
+            if character == "+" || character == "-" {
+                if let number = Double(current) {
+                    components.append(number)
+                }
+                current = String(character)
+            } else {
+                current.append(character)
+            }
+        }
+
+        if let number = Double(current) {
+            components.append(number)
+        }
+
+        guard components.count >= 2 else { return nil }
+        return CLLocationCoordinate2D(latitude: components[0], longitude: components[1])
+    }
+
+    private static func iso6709String(latitude: Double, longitude: Double) -> String {
+        String(format: "%+.6f%+.6f/", latitude, longitude)
+    }
+
+    private static func byteCountText(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(
+            fromByteCount: max(0, bytes),
+            countStyle: .file
+        )
+    }
+
+    private static func formattedTimestamp(seconds: Double) -> String {
+        let clampedSeconds = max(0, seconds)
+        let minutes = Int(clampedSeconds) / 60
+        let seconds = Int(clampedSeconds) % 60
+        let tenths = Int((clampedSeconds - floor(clampedSeconds)) * 10)
+        return String(format: "%d:%02d.%d", minutes, seconds, tenths)
     }
 
     private func persistPreferences() {
@@ -526,6 +862,12 @@ final class EditorViewModel {
         }.value
     }
 
+    private static func videoDuration(from url: URL) async throws -> Double {
+        let asset = AVAsset(url: url)
+        let duration = try await asset.load(.duration)
+        return max(CMTimeGetSeconds(duration), 0.1)
+    }
+
     private static func videoThumbnails(from url: URL, count: Int) async throws -> [UIImage] {
         try await Task.detached(priority: .userInitiated) { () async throws -> [UIImage] in
             let asset = AVAsset(url: url)
@@ -570,10 +912,15 @@ enum ImageMetadataReader {
         return entries
             .filter { !$0.value.isEmpty }
             .sorted {
-                if $0.group.label == $1.group.label {
-                    return $0.label < $1.label
+                if $0.displayPriority != $1.displayPriority {
+                    return $0.displayPriority < $1.displayPriority
                 }
-                return $0.group.label < $1.group.label
+
+                if $0.group.label != $1.group.label {
+                    return $0.group.label < $1.group.label
+                }
+
+                return $0.label < $1.label
             }
     }
 
@@ -639,5 +986,150 @@ enum ImageMetadataReader {
         }
 
         return String(describing: value)
+    }
+}
+
+enum VideoMetadataReader {
+    static func entries(from url: URL) async -> [MetadataEntry] {
+        let asset = AVAsset(url: url)
+
+        do {
+            let metadata = try await asset.load(.metadata)
+            let commonMetadata = try await asset.load(.commonMetadata)
+            let allMetadata = metadata + commonMetadata
+
+            let entries = await allMetadata.asyncCompactMap { item -> MetadataEntry? in
+                guard let value = try? await readableValue(for: item),
+                      !value.isEmpty else {
+                    return nil
+                }
+
+                let identifier = item.identifier?.rawValue
+                let keyText = item.key.map { String(describing: $0) } ?? ""
+                let rawKey = item.commonKey?.rawValue ??
+                    item.identifier?.rawValue ??
+                    keyText
+                let label = label(for: rawKey)
+                let path = "Video.\(rawKey)"
+
+                return MetadataEntry(
+                    path: path,
+                    label: label,
+                    value: value,
+                    group: MetadataKeepGroup.group(for: path),
+                    metadataIdentifier: identifier
+                )
+            }
+
+            var uniqueEntries: [String: MetadataEntry] = [:]
+            for entry in entries {
+                uniqueEntries[entry.path] = entry
+            }
+
+            return uniqueEntries.values.sorted {
+                if $0.displayPriority != $1.displayPriority {
+                    return $0.displayPriority < $1.displayPriority
+                }
+
+                if $0.group.label != $1.group.label {
+                    return $0.group.label < $1.group.label
+                }
+
+                return $0.label < $1.label
+            }
+        } catch {
+            return []
+        }
+    }
+
+    private static func readableValue(for item: AVMetadataItem) async throws -> String {
+        if let stringValue = try await item.load(.stringValue) {
+            return stringValue
+        }
+
+        if let numberValue = try await item.load(.numberValue) {
+            return numberValue.stringValue
+        }
+
+        if let dateValue = try await item.load(.dateValue) {
+            return MetadataDateFormatter.string(from: dateValue)
+        }
+
+        if let dataValue = try await item.load(.dataValue),
+           let string = String(data: dataValue, encoding: .utf8) {
+            return string
+        }
+
+        return ""
+    }
+
+    private static func label(for rawKey: String) -> String {
+        rawKey
+            .replacingOccurrences(of: "com.apple.quicktime.", with: "")
+            .replacingOccurrences(of: "quicktime.", with: "")
+            .replacingOccurrences(of: "mdta/", with: "")
+            .replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: ".", with: " ")
+            .split(separator: " ")
+            .map { word in
+                word.prefix(1).uppercased() + word.dropFirst()
+            }
+            .joined(separator: " ")
+    }
+}
+
+enum MetadataDateFormatter {
+    static func date(from value: String) -> Date? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        for formatter in dateFormatters {
+            if let date = formatter.date(from: trimmed) {
+                return date
+            }
+        }
+
+        return ISO8601DateFormatter().date(from: trimmed)
+    }
+
+    static func string(from date: Date) -> String {
+        exifFormatter.string(from: date)
+    }
+
+    private static let exifFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
+        return formatter
+    }()
+
+    private static let dateFormatters: [DateFormatter] = {
+        let formats = [
+            "yyyy:MM:dd HH:mm:ss",
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd'T'HH:mm:ssZ",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSZ"
+        ]
+
+        return formats.map { format in
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = format
+            return formatter
+        }
+    }()
+}
+
+private extension Array {
+    func asyncCompactMap<T>(_ transform: (Element) async -> T?) async -> [T] {
+        var values: [T] = []
+        values.reserveCapacity(count)
+
+        for element in self {
+            if let value = await transform(element) {
+                values.append(value)
+            }
+        }
+
+        return values
     }
 }

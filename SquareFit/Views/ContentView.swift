@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import MapKit
 
 struct ContentView: View {
     @State private var viewModel = EditorViewModel()
@@ -124,7 +125,7 @@ struct PreviewStage: View {
         GeometryReader { proxy in
             let canvasSize = fittedCanvasSize(
                 in: proxy.size,
-                aspectRatio: viewModel.aspectRatio.value
+                aspectRatio: viewModel.previewAspectRatio
             )
 
             ZStack(alignment: .topTrailing) {
@@ -145,7 +146,7 @@ struct PreviewStage: View {
                             .background(.black.opacity(0.38), in: Circle())
                     }
                     .padding(24)
-                    .accessibilityLabel("Show photo metadata")
+                    .accessibilityLabel("Show media metadata")
                 }
             }
         }
@@ -185,10 +186,16 @@ struct SettingsView: View {
 
     var body: some View {
         List {
+            Section {
+                AppSearchBar(text: $searchText, prompt: "Search settings")
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                    .listRowBackground(Color.clear)
+            }
+
             if matches("grid overlay photo editor rule of thirds") {
                 Section("Editor") {
                     Toggle("Show grid overlay", isOn: $viewModel.preferences.showGridOverlay)
-                    Toggle("Show EXIF info button", isOn: $viewModel.preferences.showInfoButton)
+                    Toggle("Show metadata info button", isOn: $viewModel.preferences.showInfoButton)
                     Toggle("Live Photo key frame selector", isOn: $viewModel.preferences.enableLivePhotoKeyFramePicker)
                 }
             }
@@ -231,14 +238,13 @@ struct SettingsView: View {
                     NavigationLink {
                         MetadataInfoView(viewModel: viewModel)
                     } label: {
-                        Label("View and edit EXIF data", systemImage: "info.circle")
+                        Label("View and edit metadata", systemImage: "info.circle")
                     }
                 }
             }
         }
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $searchText, prompt: "Search settings")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Done") { dismiss() }
@@ -288,8 +294,8 @@ struct BatchCenterView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Picker("Saved edit", selection: $viewModel.selectedBatchPresetID) {
-                    Text("Current editor settings").tag(UUID?.none)
+                Picker("Batch setting", selection: $viewModel.selectedBatchPresetID) {
+                    Text("Use current editor settings").tag(UUID?.none)
                     ForEach(viewModel.savedBatches) { preset in
                         Text(preset.name).tag(Optional(preset.id))
                     }
@@ -308,7 +314,7 @@ struct BatchCenterView: View {
                         ProgressView()
                             .frame(maxWidth: .infinity)
                     } else {
-                        Label("Process Batch", systemImage: "wand.and.stars")
+                        Label("Export Batch", systemImage: "wand.and.stars")
                             .frame(maxWidth: .infinity)
                     }
                 }
@@ -322,19 +328,19 @@ struct BatchCenterView: View {
                         .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("Batch Process")
+                Text("Batch Export")
             } footer: {
-                Text("Photos and videos use the selected saved edit. Video padding follows the same scale control as photos.")
+                Text("Choose Current Settings to reuse the editor as it is now, or select a saved batch setting you created earlier.")
             }
 
-            Section("Save Current Edit") {
+            Section("Save Current Settings") {
                 TextField("Preset name", text: $newPresetName)
 
                 Button {
                     viewModel.saveCurrentPreset(named: newPresetName)
                     newPresetName = ""
                 } label: {
-                    Label("Save as New Batch Setting", systemImage: "plus")
+                    Label("Save as Batch Setting", systemImage: "plus")
                 }
             }
 
@@ -416,25 +422,70 @@ private struct PresetSummaryView: View {
 struct MetadataInfoView: View {
     @Bindable var viewModel: EditorViewModel
     @Environment(\.dismiss) private var dismiss
+    @State private var searchText = ""
 
     var body: some View {
-        List {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                AppSearchBar(text: $searchText, prompt: "Search EXIF fields")
+
             if viewModel.metadataEntries.isEmpty {
                 ContentUnavailableView(
                     "No EXIF Data",
                     systemImage: "info.circle",
-                    description: Text("This photo does not include readable metadata.")
+                    description: Text("This media item does not include readable metadata.")
                 )
             } else {
-                Section {
-                    ForEach($viewModel.metadataEntries) { $entry in
-                        MetadataEntryRow(entry: $entry)
+                    if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                        "location gps map coordinates".localizedCaseInsensitiveContains(searchText) {
+                        MetadataLocationEditor(viewModel: viewModel)
                     }
-                } footer: {
-                    Text("Removed fields stay hidden from export. Edited values are used only when their metadata group is enabled in Settings.")
+
+                    if filteredEntries.isEmpty {
+                        ContentUnavailableView(
+                            "No Matching Fields",
+                            systemImage: "magnifyingglass",
+                            description: Text("Try a field name, group, value, or privacy term.")
+                        )
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
+                    } else {
+                        if !privacyEntries.isEmpty {
+                            MetadataSectionHeader(
+                                title: "Privacy Highlights",
+                                subtitle: "Location, time, camera, lens, software, and ownership fields are shown first."
+                            )
+
+                            ForEach(privacyEntries) { entry in
+                                if let binding = binding(for: entry) {
+                                    MetadataEntryCard(entry: binding)
+                                }
+                            }
+                        }
+
+                        if !otherEntries.isEmpty {
+                            MetadataSectionHeader(
+                                title: "All Other Fields",
+                                subtitle: "Less common EXIF, TIFF, color, and format fields."
+                            )
+
+                            ForEach(otherEntries) { entry in
+                                if let binding = binding(for: entry) {
+                                    MetadataEntryCard(entry: binding)
+                                }
+                            }
+                        }
+                    }
+
+                    Text("Removed fields stay hidden from export. Edited values are used when their metadata group is enabled in Settings.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 2)
                 }
             }
+            .padding(16)
         }
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("EXIF Data")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -452,22 +503,67 @@ struct MetadataInfoView: View {
             }
         }
     }
+
+    private var filteredEntries: [MetadataEntry] {
+        viewModel.metadataEntries.filter { $0.matches(searchText) }
+    }
+
+    private var privacyEntries: [MetadataEntry] {
+        filteredEntries.filter(\.isPrivacySensitive)
+    }
+
+    private var otherEntries: [MetadataEntry] {
+        filteredEntries.filter { !$0.isPrivacySensitive }
+    }
+
+    private func binding(for entry: MetadataEntry) -> Binding<MetadataEntry>? {
+        guard let index = viewModel.metadataEntries.firstIndex(where: { $0.id == entry.id }) else {
+            return nil
+        }
+
+        return Binding {
+            viewModel.metadataEntries[index]
+        } set: { updatedEntry in
+            viewModel.metadataEntries[index] = updatedEntry
+        }
+    }
 }
 
-private struct MetadataEntryRow: View {
+private struct MetadataSectionHeader: View {
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.headline)
+
+            Text(subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.top, 4)
+    }
+}
+
+private struct MetadataEntryCard: View {
     @Binding var entry: MetadataEntry
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text(entry.label)
                         .font(.headline)
                         .foregroundStyle(entry.isRemoved ? .secondary : .primary)
 
-                    Text(entry.group.label)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        MetadataChip(title: entry.group.label, tint: .blue)
+
+                        if entry.isPrivacySensitive {
+                            MetadataChip(title: "Private", tint: .orange)
+                        }
+                    }
                 }
 
                 Spacer()
@@ -485,19 +581,209 @@ private struct MetadataEntryRow: View {
 
             Text(entry.path)
                 .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+
+            if let description = entry.fieldDescription {
+                Text(description)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if entry.isDateTimeField {
+                DatePicker(
+                    "Date and Time",
+                    selection: Binding {
+                        MetadataDateFormatter.date(from: entry.value) ?? Date()
+                    } set: { date in
+                        entry.value = MetadataDateFormatter.string(from: date)
+                    },
+                    displayedComponents: [.date, .hourAndMinute]
+                )
+                .disabled(entry.isRemoved)
+            }
 
             TextField("Value", text: $entry.value, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .disabled(entry.isRemoved)
 
-            Button(entry.isRemoved ? "Restore Field" : "Remove Field") {
-                entry.isRemoved.toggle()
+            HStack {
+                Button(entry.isRemoved ? "Restore Field" : "Remove Field") {
+                    entry.isRemoved.toggle()
+                }
+                .font(.caption)
+                .foregroundStyle(entry.isRemoved ? .blue : .red)
+
+                Spacer()
             }
-            .font(.caption)
-            .foregroundStyle(entry.isRemoved ? .blue : .red)
         }
-        .padding(.vertical, 6)
+        .padding(14)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(.primary.opacity(0.06), lineWidth: 1)
+        )
+    }
+}
+
+private struct MetadataChip: View {
+    let title: String
+    let tint: Color
+
+    var body: some View {
+        Text(title)
+            .font(.caption2)
+            .fontWeight(.semibold)
+            .foregroundStyle(tint)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(tint.opacity(0.12), in: Capsule())
+    }
+}
+
+private struct MetadataLocationEditor: View {
+    @Bindable var viewModel: EditorViewModel
+    @State private var latitudeText = ""
+    @State private var longitudeText = ""
+    @State private var locationSearchText = ""
+    @State private var cameraPosition: MapCameraPosition = .automatic
+    @State private var isSearching = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Location", systemImage: "location")
+                        .font(.headline)
+
+                    Text("GPS coordinates can expose a home, workplace, school, or travel route.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                if viewModel.metadataLocationCoordinate != nil {
+                    MetadataChip(title: "Private", tint: .orange)
+                }
+            }
+
+            Map(position: $cameraPosition) {
+                if let coordinate = viewModel.metadataLocationCoordinate {
+                    Marker("Photo Location", coordinate: coordinate)
+                }
+            }
+            .frame(height: 190)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(.primary.opacity(0.08), lineWidth: 1)
+            )
+
+            AppSearchBar(text: $locationSearchText, prompt: "Search city or address")
+
+            HStack(spacing: 10) {
+                TextField("Latitude", text: $latitudeText)
+                    .keyboardType(.numbersAndPunctuation)
+                    .textFieldStyle(.roundedBorder)
+
+                TextField("Longitude", text: $longitudeText)
+                    .keyboardType(.numbersAndPunctuation)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    Task { await findLocation() }
+                } label: {
+                    if isSearching {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        Label("Find", systemImage: "magnifyingglass")
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(locationSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching)
+
+                Button {
+                    applyManualLocation()
+                } label: {
+                    Label("Apply", systemImage: "checkmark")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button(role: .destructive) {
+                    viewModel.removeMetadataLocation()
+                    syncFromMetadata()
+                } label: {
+                    Image(systemName: "trash")
+                        .frame(width: 34)
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.metadataLocationCoordinate == nil)
+            }
+        }
+        .padding(14)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(.primary.opacity(0.06), lineWidth: 1)
+        )
+        .onAppear {
+            syncFromMetadata()
+        }
+        .onChange(of: viewModel.metadataEntries) {
+            syncFromMetadata()
+        }
+    }
+
+    private func syncFromMetadata() {
+        guard let coordinate = viewModel.metadataLocationCoordinate else {
+            latitudeText = ""
+            longitudeText = ""
+            cameraPosition = .automatic
+            return
+        }
+
+        latitudeText = String(format: "%.6f", coordinate.latitude)
+        longitudeText = String(format: "%.6f", coordinate.longitude)
+        cameraPosition = .region(
+            MKCoordinateRegion(
+                center: coordinate,
+                span: MKCoordinateSpan(latitudeDelta: 0.04, longitudeDelta: 0.04)
+            )
+        )
+    }
+
+    private func applyManualLocation() {
+        guard let latitude = Double(latitudeText.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let longitude = Double(longitudeText.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return
+        }
+
+        viewModel.setMetadataLocation(latitude: latitude, longitude: longitude)
+    }
+
+    private func findLocation() async {
+        let query = locationSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+
+        isSearching = true
+        defer { isSearching = false }
+
+        do {
+            let placemarks = try await CLGeocoder().geocodeAddressString(query)
+            guard let coordinate = placemarks.first?.location?.coordinate else { return }
+            viewModel.setMetadataLocation(
+                latitude: coordinate.latitude,
+                longitude: coordinate.longitude
+            )
+        } catch {
+            viewModel.exportErrorMessage = error.localizedDescription
+        }
     }
 }
 
@@ -574,6 +860,41 @@ struct ShareSheetView: UIViewControllerRepresentable {
 }
 
 // MARK: - View Helpers
+
+struct AppSearchBar: View {
+    @Binding var text: String
+    let prompt: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+
+            TextField(prompt, text: $text)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .font(.body)
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(.primary.opacity(0.06), lineWidth: 1)
+        )
+    }
+}
 
 private extension View {
     @ViewBuilder

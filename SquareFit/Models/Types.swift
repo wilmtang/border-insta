@@ -113,6 +113,38 @@ enum AspectRatio: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+// MARK: - Output Mode
+
+enum ExportMode: String, CaseIterable, Identifiable, Codable {
+    case framed
+    case original
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .framed: return "Add Border"
+        case .original: return "Original Frame"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .framed:
+            return "Use padding, background, ratio, and rotate controls."
+        case .original:
+            return "Export the photo or video without adding padding."
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .framed: return "square.dashed.inset.filled"
+        case .original: return "photo"
+        }
+    }
+}
+
 // MARK: - Export Quality
 
 enum ExportQuality: String, CaseIterable, Identifiable, Codable {
@@ -149,7 +181,15 @@ enum ExportQuality: String, CaseIterable, Identifiable, Codable {
         }
     }
 
-    func exportSize(for image: UIImage, aspectRatio: AspectRatio) -> CGSize {
+    func exportSize(
+        for image: UIImage,
+        aspectRatio: AspectRatio,
+        outputMode: ExportMode = .framed
+    ) -> CGSize {
+        if outputMode == .original {
+            return sourceFrameExportSize(for: image)
+        }
+
         let baseSize = aspectRatio.instagramExportSize
         let sourcePreservingSize = aspectRatio.sourcePreservingExportSize(for: image)
 
@@ -173,32 +213,118 @@ enum ExportQuality: String, CaseIterable, Identifiable, Codable {
         }
     }
 
-    func resolutionText(for image: UIImage?, aspectRatio: AspectRatio) -> String {
+    func resolutionText(
+        for image: UIImage?,
+        aspectRatio: AspectRatio,
+        outputMode: ExportMode = .framed
+    ) -> String {
         guard let image else { return detail }
-        let size = exportSize(for: image, aspectRatio: aspectRatio)
+        let size = exportSize(
+            for: image,
+            aspectRatio: aspectRatio,
+            outputMode: outputMode
+        )
         return "\(Int(size.width)) x \(Int(size.height)) px"
+    }
+
+    private func sourceFrameExportSize(for image: UIImage) -> CGSize {
+        let sourceSize = image.pixelDimensions
+        guard sourceSize.width > 0, sourceSize.height > 0 else {
+            return CGSize(width: 1080, height: 1080)
+        }
+
+        switch self {
+        case .instagram:
+            return sourceSize.scaledToFit(maxLongEdge: 1080).roundedToPixels
+        case .high:
+            return sourceSize.scaledToFit(maxLongEdge: 2160).roundedToPixels
+        case .original:
+            return sourceSize.roundedToPixels
+        }
     }
 }
 
 // MARK: - Saved Edits
 
 struct EditorSettings: Codable, Equatable {
+    var outputMode: ExportMode = .framed
     var backgroundType: BackgroundType = .white
     var selectedGradient: GradientPreset = .sunset
     var scale: CGFloat = 0.85
     var aspectRatio: AspectRatio = .square
-    var exportQuality: ExportQuality = .instagram
+    var exportQuality: ExportQuality = .original
     var rotationDegrees: Double = 0
     var livePhotoKeyFramePosition: Double = 0
+    var hdrBoost: Double = 0
+
+    init(
+        outputMode: ExportMode = .framed,
+        backgroundType: BackgroundType = .white,
+        selectedGradient: GradientPreset = .sunset,
+        scale: CGFloat = 0.85,
+        aspectRatio: AspectRatio = .square,
+        exportQuality: ExportQuality = .original,
+        rotationDegrees: Double = 0,
+        livePhotoKeyFramePosition: Double = 0,
+        hdrBoost: Double = 0
+    ) {
+        self.outputMode = outputMode
+        self.backgroundType = backgroundType
+        self.selectedGradient = selectedGradient
+        self.scale = scale
+        self.aspectRatio = aspectRatio
+        self.exportQuality = exportQuality
+        self.rotationDegrees = rotationDegrees
+        self.livePhotoKeyFramePosition = livePhotoKeyFramePosition
+        self.hdrBoost = hdrBoost
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        outputMode = try container.decodeIfPresent(ExportMode.self, forKey: .outputMode) ?? .framed
+        backgroundType = try container.decodeIfPresent(BackgroundType.self, forKey: .backgroundType) ?? .white
+        selectedGradient = try container.decodeIfPresent(GradientPreset.self, forKey: .selectedGradient) ?? .sunset
+        scale = try container.decodeIfPresent(CGFloat.self, forKey: .scale) ?? 0.85
+        aspectRatio = try container.decodeIfPresent(AspectRatio.self, forKey: .aspectRatio) ?? .square
+        exportQuality = try container.decodeIfPresent(ExportQuality.self, forKey: .exportQuality) ?? .original
+        rotationDegrees = try container.decodeIfPresent(Double.self, forKey: .rotationDegrees) ?? 0
+        livePhotoKeyFramePosition = try container.decodeIfPresent(Double.self, forKey: .livePhotoKeyFramePosition) ?? 0
+        hdrBoost = try container.decodeIfPresent(Double.self, forKey: .hdrBoost) ?? 0
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case outputMode
+        case backgroundType
+        case selectedGradient
+        case scale
+        case aspectRatio
+        case exportQuality
+        case rotationDegrees
+        case livePhotoKeyFramePosition
+        case hdrBoost
+    }
 
     var summaryItems: [String] {
-        [
-            "Background: \(backgroundType == .gradient ? selectedGradient.label : backgroundType.label)",
-            "Scale: \(Int(scale * 100))%",
-            "Ratio: \(aspectRatio.rawValue)",
-            "Rotate: \(Int(rotationDegrees)) deg",
+        var items = [
+            "Output: \(outputMode.label)",
             "Quality: \(exportQuality.label)"
         ]
+
+        if outputMode == .framed {
+            items.insert(
+                "Background: \(backgroundType == .gradient ? selectedGradient.label : backgroundType.label)",
+                at: 1
+            )
+            items.insert("Scale: \(Int(scale * 100))%", at: 2)
+            items.insert("Ratio: \(aspectRatio.rawValue)", at: 3)
+            items.insert("Rotate: \(Int(rotationDegrees)) deg", at: 4)
+        }
+
+        if abs(hdrBoost) >= 0.01 {
+            items.append("HDR: \(hdrBoost > 0 ? "+" : "")\(String(format: "%.1f", hdrBoost)) EV")
+        }
+
+        return items
     }
 }
 
@@ -297,7 +423,9 @@ enum MetadataKeepGroup: String, CaseIterable, Identifiable, Codable {
     static func group(for path: String) -> MetadataKeepGroup {
         let lowercasedPath = path.lowercased()
 
-        if lowercasedPath.contains("{gps}") {
+        if lowercasedPath.contains("{gps}") ||
+            lowercasedPath.contains("iso6709") ||
+            lowercasedPath.contains("location") {
             return .gps
         }
 
@@ -324,6 +452,8 @@ enum MetadataKeepGroup: String, CaseIterable, Identifiable, Codable {
             lowercasedPath.contains("iso") ||
             lowercasedPath.contains("flash") ||
             lowercasedPath.contains("brightness") ||
+            lowercasedPath.contains("hdr") ||
+            lowercasedPath.contains("dynamicrange") ||
             lowercasedPath.contains("metering") ||
             lowercasedPath.contains("aperture") ||
             lowercasedPath.contains("shutter") {
@@ -358,6 +488,119 @@ struct MetadataEntry: Identifiable, Codable, Equatable {
     var value: String
     var group: MetadataKeepGroup
     var isRemoved: Bool = false
+    var metadataIdentifier: String?
+}
+
+extension MetadataEntry {
+    var displayPriority: Int {
+        let lowercasedPath = path.lowercased()
+
+        if group == .gps { return 0 }
+        if lowercasedPath.contains("datetimeoriginal") { return 1 }
+        if lowercasedPath.contains("datetimedigitized") { return 2 }
+        if lowercasedPath.contains("datetime") || lowercasedPath.contains("creationdate") { return 3 }
+        if group == .camera { return 4 }
+        if group == .lens { return 5 }
+        if group == .software { return 6 }
+        if group == .exposure { return 7 }
+        if group == .dimensions { return 8 }
+        if group == .colorProfile { return 9 }
+        return 20
+    }
+
+    var isPrivacySensitive: Bool {
+        let lowercasedPath = path.lowercased()
+
+        return group == .gps ||
+            group == .captureDate ||
+            group == .camera ||
+            group == .lens ||
+            group == .software ||
+            lowercasedPath.contains("serial") ||
+            lowercasedPath.contains("owner") ||
+            lowercasedPath.contains("artist") ||
+            lowercasedPath.contains("copyright") ||
+            lowercasedPath.contains("location")
+    }
+
+    var isDateTimeField: Bool {
+        let lowercasedPath = path.lowercased()
+        return lowercasedPath.contains("datetime") ||
+            lowercasedPath.contains("datecreated") ||
+            lowercasedPath.contains("creationdate") ||
+            lowercasedPath.contains("contentcreationdate")
+    }
+
+    var isLocationField: Bool {
+        group == .gps || path.localizedCaseInsensitiveContains("location")
+    }
+
+    var fieldDescription: String? {
+        let lowercasedPath = path.lowercased()
+
+        if lowercasedPath.contains("datetimeoriginal") {
+            return "When the photo was originally captured by the camera."
+        }
+
+        if lowercasedPath.contains("datetimedigitized") {
+            return "When the image became a digital file. This can differ from capture time for scanned or imported media."
+        }
+
+        if lowercasedPath.contains("datetime") || lowercasedPath.contains("creationdate") {
+            return "A timestamp that can reveal when the media was captured, edited, or imported."
+        }
+
+        if lowercasedPath.contains("latitude") || lowercasedPath.contains("longitude") {
+            return "GPS coordinates can reveal the exact place where the media was captured."
+        }
+
+        if lowercasedPath.contains("altitude") {
+            return "GPS altitude records approximate elevation at the capture location."
+        }
+
+        if lowercasedPath.contains("make") || lowercasedPath.contains("model") {
+            return "Camera or device model information can identify the hardware used."
+        }
+
+        if lowercasedPath.contains("lens") {
+            return "Lens metadata describes the lens model or optical settings used for capture."
+        }
+
+        if lowercasedPath.contains("software") || lowercasedPath.contains("hostcomputer") {
+            return "Software tags can reveal the app, OS, or computer that last processed the media."
+        }
+
+        if lowercasedPath.contains("orientation") {
+            return "Orientation tells apps how to rotate the stored pixels for display."
+        }
+
+        if lowercasedPath.contains("icc") || lowercasedPath.contains("profile") ||
+            lowercasedPath.contains("color") {
+            return "Color profile data helps preserve color and brightness appearance across displays."
+        }
+
+        if lowercasedPath.contains("brightness") || lowercasedPath.contains("hdr") ||
+            lowercasedPath.contains("dynamicrange") {
+            return "Brightness and dynamic range tags help describe highlight detail and HDR-related capture behavior."
+        }
+
+        if group == .other {
+            return "Less common metadata field. Remove it if you do not recognize it or do not need it in the export."
+        }
+
+        return nil
+    }
+
+    func matches(_ searchText: String) -> Bool {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return true }
+
+        return label.localizedCaseInsensitiveContains(query) ||
+            path.localizedCaseInsensitiveContains(query) ||
+            value.localizedCaseInsensitiveContains(query) ||
+            group.label.localizedCaseInsensitiveContains(query) ||
+            (fieldDescription?.localizedCaseInsensitiveContains(query) ?? false)
+    }
 }
 
 struct AppPreferences: Codable, Equatable {
@@ -383,6 +626,13 @@ extension CGSize {
 
     func scaled(by multiplier: CGFloat) -> CGSize {
         CGSize(width: width * multiplier, height: height * multiplier)
+    }
+
+    func scaledToFit(maxLongEdge: CGFloat) -> CGSize {
+        let longEdge = max(width, height)
+        guard longEdge > maxLongEdge, longEdge > 0 else { return self }
+        let scale = maxLongEdge / longEdge
+        return scaled(by: scale)
     }
 }
 

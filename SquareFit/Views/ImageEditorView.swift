@@ -1,15 +1,18 @@
 import SwiftUI
+import CoreImage
 
 struct ImageEditorView: View {
     var viewModel: EditorViewModel
 
     var body: some View {
         let backgroundType = viewModel.backgroundType
+        let outputMode = viewModel.outputMode
         let scale = viewModel.scale
         let image = viewModel.selectedPreviewImage
         let blurred = viewModel.blurredPreview
         let gradient = viewModel.selectedGradient
         let rotationDegrees = viewModel.rotationDegrees
+        let hdrBoost = viewModel.hdrBoost
         let showGrid = viewModel.preferences.showGridOverlay
         let isVideo = viewModel.selectedMediaKind == .video
 
@@ -18,6 +21,14 @@ struct ImageEditorView: View {
                 guard let image else { return }
 
                 let rect = CGRect(origin: .zero, size: size)
+
+                if outputMode == .original {
+                    context.draw(
+                        context.resolve(Image(uiImage: adjustedImage(image, hdrBoost: hdrBoost))),
+                        in: rect
+                    )
+                    return
+                }
 
                 switch backgroundType {
                 case .white:
@@ -58,6 +69,7 @@ struct ImageEditorView: View {
                     image: image,
                     scale: scale,
                     rotationDegrees: rotationDegrees,
+                    hdrBoost: hdrBoost,
                     in: size,
                     context: &context
                 )
@@ -91,9 +103,11 @@ struct ImageEditorView: View {
         image: UIImage,
         scale: CGFloat,
         rotationDegrees: Double,
+        hdrBoost: Double,
         in size: CGSize,
         context: inout GraphicsContext
     ) {
+        let image = adjustedImage(image, hdrBoost: hdrBoost)
         let rotation = CGFloat(rotationDegrees * .pi / 180)
         let rotatedBounds = rotatedBoundingSize(for: image.size, radians: rotation)
         let scaleToFit = min(
@@ -121,6 +135,26 @@ struct ImageEditorView: View {
             height: size.width * sine + size.height * cosine
         )
     }
+
+    private func adjustedImage(_ image: UIImage, hdrBoost: Double) -> UIImage {
+        guard abs(hdrBoost) >= 0.01,
+              let ciImage = CIImage(image: image) else {
+            return image
+        }
+
+        let adjusted = ciImage.applyingFilter(
+            "CIExposureAdjust",
+            parameters: [kCIInputEVKey: hdrBoost]
+        )
+        let colorSpace = CGColorSpace(name: CGColorSpace.extendedSRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let context = CIContext(options: [.workingColorSpace: colorSpace])
+
+        guard let cgImage = context.createCGImage(adjusted, from: adjusted.extent) else {
+            return image
+        }
+
+        return UIImage(cgImage: cgImage, scale: image.scale, orientation: image.imageOrientation)
+    }
 }
 
 private struct GridOverlayView: View {
@@ -143,4 +177,5 @@ private struct GridOverlayView: View {
             .shadow(color: .black.opacity(0.35), radius: 1)
         }
     }
+
 }

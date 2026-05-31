@@ -10,13 +10,19 @@ struct SquareFitImageRenderer {
 
     /// Renders the final export image with the selected background at high resolution.
     static func render(image: UIImage, settings: EditorSettings) -> UIImage {
+        if settings.outputMode == .original {
+            return renderOriginalFrame(image: image, settings: settings)
+        }
+
         let exportSize = settings.exportQuality.exportSize(
             for: image,
-            aspectRatio: settings.aspectRatio
+            aspectRatio: settings.aspectRatio,
+            outputMode: settings.outputMode
         )
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
+        format.preferredRange = .extended
 
         let renderer = UIGraphicsImageRenderer(size: exportSize, format: format)
 
@@ -37,8 +43,28 @@ struct SquareFitImageRenderer {
                 in: rect,
                 scale: settings.scale,
                 rotationDegrees: settings.rotationDegrees,
+                hdrBoost: settings.hdrBoost,
                 context: ctx
             )
+        }
+    }
+
+    private static func renderOriginalFrame(image: UIImage, settings: EditorSettings) -> UIImage {
+        let exportSize = settings.exportQuality.exportSize(
+            for: image,
+            aspectRatio: settings.aspectRatio,
+            outputMode: settings.outputMode
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        format.preferredRange = .extended
+
+        let renderer = UIGraphicsImageRenderer(size: exportSize, format: format)
+        let drawImage = adjustedImage(image, hdrBoost: settings.hdrBoost)
+
+        return renderer.image { _ in
+            drawImage.draw(in: CGRect(origin: .zero, size: exportSize))
         }
     }
 
@@ -100,14 +126,16 @@ struct SquareFitImageRenderer {
         in rect: CGRect,
         scale: CGFloat,
         rotationDegrees: Double,
+        hdrBoost: Double,
         context: CGContext
     ) {
+        let drawImage = adjustedImage(image, hdrBoost: hdrBoost)
         let rotation = CGFloat(rotationDegrees * .pi / 180)
-        let rotatedBounds = rotatedBoundingSize(for: image.size, radians: rotation)
+        let rotatedBounds = rotatedBoundingSize(for: drawImage.size, radians: rotation)
         let scaleToFit = min(rect.width / rotatedBounds.width, rect.height / rotatedBounds.height)
         let finalScale = scaleToFit * scale
-        let width = image.size.width * finalScale
-        let height = image.size.height * finalScale
+        let width = drawImage.size.width * finalScale
+        let height = drawImage.size.height * finalScale
 
         context.saveGState()
         context.translateBy(x: rect.midX, y: rect.midY)
@@ -118,7 +146,7 @@ struct SquareFitImageRenderer {
             color: UIColor.black.withAlphaComponent(0.25).cgColor
         )
 
-        image.draw(in: CGRect(x: -width / 2, y: -height / 2, width: width, height: height))
+        drawImage.draw(in: CGRect(x: -width / 2, y: -height / 2, width: width, height: height))
         context.restoreGState()
     }
 
@@ -180,14 +208,47 @@ struct SquareFitImageRenderer {
 
             if pathParts.count == 2 {
                 var nested = root[pathParts[0]] as? [String: Any] ?? [:]
-                nested[pathParts[1]] = entry.value
+                nested[pathParts[1]] = typedMetadataValue(for: entry)
                 root[pathParts[0]] = nested
             } else {
-                root[entry.path] = entry.value
+                root[entry.path] = typedMetadataValue(for: entry)
             }
         }
 
         return root.isEmpty ? nil : root
+    }
+
+    private static func typedMetadataValue(for entry: MetadataEntry) -> Any {
+        let lowercasedPath = entry.path.lowercased()
+        let trimmedValue = entry.value.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if lowercasedPath.contains("{gps}") {
+            if lowercasedPath.contains("latitude") ||
+                lowercasedPath.contains("longitude") ||
+                lowercasedPath.contains("altitude") ||
+                lowercasedPath.contains("speed") ||
+                lowercasedPath.contains("direction") {
+                return Double(trimmedValue) ?? trimmedValue
+            }
+        }
+
+        if lowercasedPath.contains("pixel") ||
+            lowercasedPath.contains("width") ||
+            lowercasedPath.contains("height") ||
+            lowercasedPath.contains("orientation") {
+            return Int(trimmedValue) ?? trimmedValue
+        }
+
+        if let number = Double(trimmedValue),
+           lowercasedPath.contains("exposure") ||
+            lowercasedPath.contains("brightness") ||
+            lowercasedPath.contains("fnumber") ||
+            lowercasedPath.contains("iso") ||
+            lowercasedPath.contains("focal") {
+            return number
+        }
+
+        return trimmedValue
     }
 
     // MARK: - Blur Background
@@ -258,6 +319,26 @@ struct SquareFitImageRenderer {
             height: size.width * sine + size.height * cosine
         )
     }
+
+    private static func adjustedImage(_ image: UIImage, hdrBoost: Double) -> UIImage {
+        guard abs(hdrBoost) >= 0.01,
+              let ciImage = CIImage(image: image) else {
+            return image
+        }
+
+        let adjusted = ciImage.applyingFilter(
+            "CIExposureAdjust",
+            parameters: [kCIInputEVKey: hdrBoost]
+        )
+        let colorSpace = CGColorSpace(name: CGColorSpace.extendedSRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let context = CIContext(options: [.workingColorSpace: colorSpace])
+
+        guard let cgImage = context.createCGImage(adjusted, from: adjusted.extent) else {
+            return image
+        }
+
+        return UIImage(cgImage: cgImage, scale: image.scale, orientation: image.imageOrientation)
+    }
 }
 
 struct SquareFitVideoRenderer {
@@ -265,7 +346,8 @@ struct SquareFitVideoRenderer {
     static func renderVideoFile(
         videoURL: URL,
         previewImage: UIImage?,
-        settings: EditorSettings
+        settings: EditorSettings,
+        metadataEntries: [MetadataEntry] = []
     ) async throws -> URL {
         let asset = AVAsset(url: videoURL)
         guard let videoTrack = try await asset.loadTracks(withMediaType: .video).first else {
@@ -277,28 +359,36 @@ struct SquareFitVideoRenderer {
             for: sourceSize,
             settings: settings
         )
-        let videoComposition = makeVideoComposition(
-            asset: asset,
-            renderSize: renderSize,
-            previewImage: previewImage,
-            settings: settings
-        )
+        let colorProperties = try? await colorProperties(of: videoTrack)
+        let needsComposition = settings.outputMode == .framed || abs(settings.hdrBoost) >= 0.01
+        let videoComposition = needsComposition
+            ? makeVideoComposition(
+                asset: asset,
+                renderSize: renderSize,
+                previewImage: previewImage,
+                settings: settings,
+                colorProperties: colorProperties
+            )
+            : nil
 
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("SquareFit-Video-\(UUID().uuidString)")
-            .appendingPathExtension("mp4")
+            .appendingPathExtension(needsComposition ? "mp4" : "mov")
 
         guard let exportSession = AVAssetExportSession(
             asset: asset,
-            presetName: AVAssetExportPresetHighestQuality
+            presetName: needsComposition
+                ? AVAssetExportPresetHighestQuality
+                : AVAssetExportPresetPassthrough
         ) else {
             throw ExportError.videoExportFailed
         }
 
         exportSession.videoComposition = videoComposition
         exportSession.shouldOptimizeForNetworkUse = true
+        exportSession.metadata = writableMetadata(from: metadataEntries)
 
-        try await exportSession.export(to: outputURL, as: .mp4)
+        try await exportSession.export(to: outputURL, as: needsComposition ? .mp4 : .mov)
 
         return outputURL
     }
@@ -307,11 +397,22 @@ struct SquareFitVideoRenderer {
         asset: AVAsset,
         renderSize: CGSize,
         previewImage: UIImage?,
-        settings: EditorSettings
+        settings: EditorSettings,
+        colorProperties: VideoColorProperties?
     ) -> AVMutableVideoComposition {
         let composition = AVMutableVideoComposition(asset: asset) { request in
             let sourceImage = request.sourceImage
             let renderRect = CGRect(origin: .zero, size: renderSize)
+
+            if settings.outputMode == .original {
+                let adjusted = adjustedCIImage(sourceImage, hdrBoost: settings.hdrBoost)
+                request.finish(
+                    with: scaleToFill(adjusted, in: renderRect).cropped(to: renderRect),
+                    context: nil
+                )
+                return
+            }
+
             let background = backgroundImage(
                 for: settings.backgroundType,
                 gradientPreset: settings.selectedGradient,
@@ -323,7 +424,8 @@ struct SquareFitVideoRenderer {
                 from: sourceImage,
                 renderRect: renderRect,
                 scale: settings.scale,
-                rotationDegrees: settings.rotationDegrees
+                rotationDegrees: settings.rotationDegrees,
+                hdrBoost: settings.hdrBoost
             )
 
             request.finish(
@@ -334,6 +436,7 @@ struct SquareFitVideoRenderer {
 
         composition.renderSize = renderSize
         composition.frameDuration = CMTime(value: 1, timescale: 30)
+        applyColorProperties(colorProperties, to: composition)
         return composition
     }
 
@@ -372,10 +475,12 @@ struct SquareFitVideoRenderer {
         from sourceImage: CIImage,
         renderRect: CGRect,
         scale: CGFloat,
-        rotationDegrees: Double
+        rotationDegrees: Double,
+        hdrBoost: Double
     ) -> CIImage {
-        let sourceExtent = sourceImage.extent
-        let centered = sourceImage.transformed(
+        let adjustedImage = adjustedCIImage(sourceImage, hdrBoost: hdrBoost)
+        let sourceExtent = adjustedImage.extent
+        let centered = adjustedImage.transformed(
             by: CGAffineTransform(
                 translationX: -sourceExtent.midX,
                 y: -sourceExtent.midY
@@ -424,6 +529,17 @@ struct SquareFitVideoRenderer {
     }
 
     private static func renderSize(for sourceSize: CGSize, settings: EditorSettings) -> CGSize {
+        if settings.outputMode == .original {
+            switch settings.exportQuality {
+            case .instagram:
+                return sourceSize.scaledToFit(maxLongEdge: 1080).roundedToPixels
+            case .high:
+                return sourceSize.scaledToFit(maxLongEdge: 2160).roundedToPixels
+            case .original:
+                return sourceSize.roundedToPixels
+            }
+        }
+
         let baseSize = settings.aspectRatio.instagramExportSize
         let sourcePreservingSize = sourcePreservingExportSize(
             sourceSize: sourceSize,
@@ -478,6 +594,71 @@ struct SquareFitVideoRenderer {
         let preferredTransform = try await track.load(.preferredTransform)
         let transformedSize = naturalSize.applying(preferredTransform)
         return CGSize(width: abs(transformedSize.width), height: abs(transformedSize.height))
+    }
+
+    private static func adjustedCIImage(_ image: CIImage, hdrBoost: Double) -> CIImage {
+        guard abs(hdrBoost) >= 0.01 else { return image }
+
+        return image.applyingFilter(
+            "CIExposureAdjust",
+            parameters: [kCIInputEVKey: hdrBoost]
+        )
+    }
+
+    private static func writableMetadata(from entries: [MetadataEntry]) -> [AVMetadataItem] {
+        entries.compactMap { entry in
+            guard !entry.isRemoved,
+                  let identifier = entry.metadataIdentifier else {
+                return nil
+            }
+
+            let item = AVMutableMetadataItem()
+            item.identifier = AVMetadataIdentifier(rawValue: identifier)
+            item.value = entry.value as NSString
+            item.extendedLanguageTag = "und"
+            return item.copy() as? AVMetadataItem
+        }
+    }
+
+    private static func colorProperties(of track: AVAssetTrack) async throws -> VideoColorProperties? {
+        let formatDescriptions = try await track.load(.formatDescriptions)
+        guard let formatDescription = formatDescriptions.first,
+              let extensions = CMFormatDescriptionGetExtensions(formatDescription) as? [String: Any] else {
+            return nil
+        }
+
+        return VideoColorProperties(
+            primaries: extensions[kCMFormatDescriptionExtension_ColorPrimaries as String] as? String,
+            transferFunction: extensions[kCMFormatDescriptionExtension_TransferFunction as String] as? String,
+            ycbcrMatrix: extensions[kCMFormatDescriptionExtension_YCbCrMatrix as String] as? String
+        )
+    }
+
+    private static func applyColorProperties(
+        _ colorProperties: VideoColorProperties?,
+        to composition: AVMutableVideoComposition
+    ) {
+        guard let colorProperties else {
+            return
+        }
+
+        if let primaries = colorProperties.primaries {
+            composition.colorPrimaries = primaries
+        }
+
+        if let transferFunction = colorProperties.transferFunction {
+            composition.colorTransferFunction = transferFunction
+        }
+
+        if let ycbcrMatrix = colorProperties.ycbcrMatrix {
+            composition.colorYCbCrMatrix = ycbcrMatrix
+        }
+    }
+
+    private struct VideoColorProperties {
+        let primaries: String?
+        let transferFunction: String?
+        let ycbcrMatrix: String?
     }
 }
 
