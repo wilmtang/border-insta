@@ -1,6 +1,7 @@
 import SwiftUI
 import PhotosUI
 import MapKit
+import UIKit
 
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
@@ -297,6 +298,8 @@ struct BatchCenterView: View {
     @Bindable var viewModel: EditorViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var newPresetName = ""
+    @State private var presetSearchText = ""
+    @State private var expandedPresetIDs: Set<UUID> = []
 
     var body: some View {
         List {
@@ -335,8 +338,7 @@ struct BatchCenterView: View {
                         ProgressView()
                             .frame(maxWidth: .infinity)
                     } else {
-                        Label("Export Batch", systemImage: "wand.and.stars")
-                            .frame(maxWidth: .infinity)
+                        CenteredButtonLabel("Export Batch", systemImage: "wand.and.stars")
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -362,8 +364,9 @@ struct BatchCenterView: View {
                     viewModel.saveCurrentPreset(named: newPresetName)
                     newPresetName = ""
                 } label: {
-                    Label("Save as Batch Setting", systemImage: "plus")
+                    CenteredButtonLabel("Save as Batch Setting", systemImage: "plus")
                 }
+                .buttonStyle(.borderedProminent)
             }
 
             Section("Saved Batch Settings") {
@@ -371,8 +374,27 @@ struct BatchCenterView: View {
                     Text("No saved batch settings yet.")
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(viewModel.savedBatches) { preset in
-                        DisclosureGroup {
+                    if viewModel.savedBatches.count > 5 {
+                        AppSearchBar(text: $presetSearchText, prompt: "Search saved batches")
+                    }
+
+                    if filteredSavedBatches.isEmpty {
+                        Text("No saved batch settings match that search.")
+                            .foregroundStyle(.secondary)
+                    }
+
+                    ForEach(filteredSavedBatches) { preset in
+                        DisclosureGroup(
+                            isExpanded: Binding {
+                                expandedPresetIDs.contains(preset.id)
+                            } set: { isExpanded in
+                                if isExpanded {
+                                    expandedPresetIDs.insert(preset.id)
+                                } else {
+                                    expandedPresetIDs.remove(preset.id)
+                                }
+                            }
+                        ) {
                             TextField(
                                 "Name",
                                 text: Binding(
@@ -386,20 +408,34 @@ struct BatchCenterView: View {
 
                             PresetSummaryView(settings: preset.settings)
 
-                            HStack {
-                                Button("Apply") {
+                            HStack(spacing: 8) {
+                                PresetActionButton(
+                                    title: "Use",
+                                    systemImage: "arrow.down.circle.fill",
+                                    tint: .blue,
+                                    isProminent: true
+                                ) {
                                     viewModel.apply(settings: preset.settings)
                                 }
 
-                                Button("Update From Current Edit") {
+                                PresetActionButton(
+                                    title: "Replace",
+                                    systemImage: "arrow.triangle.2.circlepath",
+                                    tint: .blue
+                                ) {
                                     viewModel.updatePreset(id: preset.id)
                                 }
 
-                                Button("Delete", role: .destructive) {
+                                PresetActionButton(
+                                    title: "Delete",
+                                    systemImage: "trash",
+                                    tint: .red
+                                ) {
                                     viewModel.deletePreset(id: preset.id)
+                                    expandedPresetIDs.remove(preset.id)
                                 }
                             }
-                            .font(.caption)
+                            .padding(.top, 4)
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(preset.name)
@@ -411,7 +447,7 @@ struct BatchCenterView: View {
                             }
                         }
                     }
-                    .onDelete(perform: viewModel.deletePresets)
+                    .onDelete(perform: deleteFilteredPresets)
                 }
             }
         }
@@ -421,6 +457,26 @@ struct BatchCenterView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Done") { dismiss() }
             }
+        }
+    }
+
+    private var filteredSavedBatches: [BatchPreset] {
+        let query = presetSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return viewModel.savedBatches }
+
+        return viewModel.savedBatches.filter { preset in
+            preset.name.localizedCaseInsensitiveContains(query) ||
+                preset.subtitle.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    private func deleteFilteredPresets(at offsets: IndexSet) {
+        let presets = filteredSavedBatches
+        for offset in offsets {
+            guard presets.indices.contains(offset) else { continue }
+            let id = presets[offset].id
+            viewModel.deletePreset(id: id)
+            expandedPresetIDs.remove(id)
         }
     }
 }
@@ -437,6 +493,63 @@ private struct PresetSummaryView: View {
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+private struct PresetActionButton: View {
+    let title: String
+    let systemImage: String
+    let tint: Color
+    var isProminent = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 14, weight: .semibold))
+
+                Text(title)
+                    .font(.caption)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, minHeight: 40, alignment: .center)
+            .foregroundStyle(isProminent ? .white : tint)
+            .background(
+                isProminent ? tint : tint.opacity(0.13),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(isProminent ? Color.clear : tint.opacity(0.18), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+}
+
+private struct CenteredButtonLabel: View {
+    let title: String
+    let systemImage: String
+
+    init(_ title: String, systemImage: String) {
+        self.title = title
+        self.systemImage = systemImage
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: systemImage)
+            Text(title)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 }
 
@@ -478,9 +591,13 @@ struct MetadataInfoView: View {
                                 subtitle: "Fields that can reveal where, when, how, or by whom this media was captured."
                             )
 
-                            ForEach(privacyEntries) { entry in
-                                if let binding = binding(for: entry) {
-                                    MetadataEntryCard(entry: binding)
+                            ForEach(groupedEntries(privacyEntries)) { group in
+                                MetadataGroupHeader(group: group.group)
+
+                                ForEach(group.entries) { entry in
+                                    if let binding = binding(for: entry) {
+                                        MetadataEntryCard(entry: binding)
+                                    }
                                 }
                             }
                         }
@@ -491,9 +608,13 @@ struct MetadataInfoView: View {
                                 subtitle: "Less common EXIF, TIFF, color, and format fields. Remove fields you do not recognize or do not need in the export."
                             )
 
-                            ForEach(otherEntries) { entry in
-                                if let binding = binding(for: entry) {
-                                    MetadataEntryCard(entry: binding)
+                            ForEach(groupedEntries(otherEntries)) { group in
+                                MetadataGroupHeader(group: group.group)
+
+                                ForEach(group.entries) { entry in
+                                    if let binding = binding(for: entry) {
+                                        MetadataEntryCard(entry: binding)
+                                    }
                                 }
                             }
                         }
@@ -554,6 +675,14 @@ struct MetadataInfoView: View {
         filteredEntries.filter { !$0.isPrivacySensitive }
     }
 
+    private func groupedEntries(_ entries: [MetadataEntry]) -> [MetadataEntryGroup] {
+        MetadataKeepGroup.allCases.compactMap { group in
+            let groupEntries = entries.filter { $0.group == group }
+            guard !groupEntries.isEmpty else { return nil }
+            return MetadataEntryGroup(group: group, entries: groupEntries)
+        }
+    }
+
     private func binding(for entry: MetadataEntry) -> Binding<MetadataEntry>? {
         guard let index = viewModel.metadataEntries.firstIndex(where: { $0.id == entry.id }) else {
             return nil
@@ -565,6 +694,13 @@ struct MetadataInfoView: View {
             viewModel.metadataEntries[index] = updatedEntry
         }
     }
+}
+
+private struct MetadataEntryGroup: Identifiable {
+    let group: MetadataKeepGroup
+    let entries: [MetadataEntry]
+
+    var id: String { group.rawValue }
 }
 
 private struct MetadataSectionHeader: View {
@@ -581,6 +717,24 @@ private struct MetadataSectionHeader: View {
                 .foregroundStyle(.secondary)
         }
         .padding(.top, 8)
+        .padding(.horizontal, 2)
+    }
+}
+
+private struct MetadataGroupHeader: View {
+    let group: MetadataKeepGroup
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(group.label)
+                .font(.subheadline)
+                .fontWeight(.semibold)
+
+            Text(group.summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.top, 4)
         .padding(.horizontal, 2)
     }
 }
@@ -697,11 +851,13 @@ private struct MetadataChip: View {
 
 private struct MetadataLocationEditor: View {
     @Bindable var viewModel: EditorViewModel
+    @StateObject private var searchCompleter = LocationSearchCompleter()
     @State private var latitudeText = ""
     @State private var longitudeText = ""
     @State private var locationSearchText = ""
     @State private var cameraPosition: MapCameraPosition = .automatic
     @State private var isSearching = false
+    @State private var locationStatusText: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -740,7 +896,45 @@ private struct MetadataLocationEditor: View {
                     .stroke(.primary.opacity(0.08), lineWidth: 1)
             )
 
-            AppSearchBar(text: $locationSearchText, prompt: "Search city or address")
+            LocationSearchTextField(text: $locationSearchText, prompt: "Search city or address") {
+                Task { await findLocation() }
+            }
+            .frame(height: 48)
+
+            if !searchCompleter.completions.isEmpty {
+                let suggestions = Array(searchCompleter.completions.prefix(4))
+                VStack(spacing: 0) {
+                    ForEach(Array(suggestions.enumerated()), id: \.offset) { offset, completion in
+                        Button {
+                            Task { await findLocation(for: completion) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(completion.title)
+                                    .font(.subheadline)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(.primary)
+
+                                if !completion.subtitle.isEmpty {
+                                    Text(completion.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                        }
+                        .buttonStyle(.plain)
+
+                        if offset < suggestions.count - 1 {
+                            Divider()
+                                .padding(.leading, 12)
+                        }
+                    }
+                }
+                .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
 
             HStack(spacing: 10) {
                 TextField("Latitude", text: $latitudeText)
@@ -760,30 +954,35 @@ private struct MetadataLocationEditor: View {
                         ProgressView()
                             .frame(maxWidth: .infinity)
                     } else {
-                        Label("Find", systemImage: "magnifyingglass")
-                            .frame(maxWidth: .infinity)
+                        CenteredButtonLabel("Find", systemImage: "magnifyingglass")
                     }
                 }
                 .buttonStyle(.bordered)
-                .disabled(locationSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching)
+                .disabled(isSearching)
 
                 Button {
                     applyManualLocation()
                 } label: {
-                    Label("Apply", systemImage: "checkmark")
-                        .frame(maxWidth: .infinity)
+                    CenteredButtonLabel("Apply", systemImage: "checkmark")
                 }
                 .buttonStyle(.borderedProminent)
 
                 Button(role: .destructive) {
                     viewModel.removeMetadataLocation()
                     syncFromMetadata()
+                    locationStatusText = nil
                 } label: {
                     Image(systemName: "trash")
                         .frame(width: 34)
                 }
                 .buttonStyle(.bordered)
                 .disabled(viewModel.metadataLocationCoordinate == nil)
+            }
+
+            if let locationStatusText {
+                Text(locationStatusText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(16)
@@ -797,6 +996,9 @@ private struct MetadataLocationEditor: View {
         }
         .onChange(of: viewModel.metadataEntries) {
             syncFromMetadata()
+        }
+        .onChange(of: locationSearchText) { _, newValue in
+            searchCompleter.update(query: newValue)
         }
     }
 
@@ -821,6 +1023,7 @@ private struct MetadataLocationEditor: View {
     private func applyManualLocation() {
         guard let latitude = Double(latitudeText.trimmingCharacters(in: .whitespacesAndNewlines)),
               let longitude = Double(longitudeText.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            locationStatusText = "Enter valid latitude and longitude values."
             return
         }
 
@@ -829,17 +1032,48 @@ private struct MetadataLocationEditor: View {
 
     private func findLocation() async {
         let query = locationSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return }
+        guard !query.isEmpty else {
+            locationStatusText = "Enter a city or address to find."
+            return
+        }
 
         isSearching = true
+        locationStatusText = nil
         defer { isSearching = false }
 
         do {
-            let placemarks = try await CLGeocoder().geocodeAddressString(query)
-            guard let coordinate = placemarks.first?.location?.coordinate else { return }
+            let request = MKLocalSearch.Request()
+            request.naturalLanguageQuery = query
+            let response = try await MKLocalSearch(request: request).start()
+            guard let coordinate = response.mapItems.first?.placemark.coordinate else {
+                locationStatusText = "No matching location found."
+                return
+            }
             applyLocation(coordinate)
         } catch {
-            viewModel.exportErrorMessage = error.localizedDescription
+            locationStatusText = error.localizedDescription
+        }
+    }
+
+    private func findLocation(for completion: MKLocalSearchCompletion) async {
+        locationSearchText = [completion.title, completion.subtitle]
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+        searchCompleter.clear()
+        isSearching = true
+        locationStatusText = nil
+        defer { isSearching = false }
+
+        do {
+            let request = MKLocalSearch.Request(completion: completion)
+            let response = try await MKLocalSearch(request: request).start()
+            guard let coordinate = response.mapItems.first?.placemark.coordinate else {
+                locationStatusText = "No matching location found."
+                return
+            }
+            applyLocation(coordinate)
+        } catch {
+            locationStatusText = error.localizedDescription
         }
     }
 
@@ -853,6 +1087,101 @@ private struct MetadataLocationEditor: View {
             )
         )
         viewModel.setMetadataLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        searchCompleter.clear()
+        locationStatusText = nil
+    }
+}
+
+private struct LocationSearchTextField: UIViewRepresentable {
+    @Binding var text: String
+    let prompt: String
+    let onSubmit: () -> Void
+
+    func makeUIView(context: Context) -> UISearchTextField {
+        let textField = UISearchTextField()
+        textField.placeholder = prompt
+        textField.returnKeyType = .search
+        textField.clearButtonMode = .whileEditing
+        textField.autocorrectionType = .no
+        textField.autocapitalizationType = .none
+        textField.backgroundColor = UIColor.secondarySystemGroupedBackground
+        textField.layer.cornerRadius = 14
+        textField.layer.masksToBounds = true
+        textField.delegate = context.coordinator
+        textField.addTarget(
+            context.coordinator,
+            action: #selector(Coordinator.textDidChange(_:)),
+            for: .editingChanged
+        )
+        return textField
+    }
+
+    func updateUIView(_ uiView: UISearchTextField, context: Context) {
+        if uiView.text != text {
+            uiView.text = text
+        }
+        uiView.placeholder = prompt
+        context.coordinator.parent = self
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: LocationSearchTextField
+
+        init(parent: LocationSearchTextField) {
+            self.parent = parent
+        }
+
+        @objc func textDidChange(_ textField: UITextField) {
+            parent.text = textField.text ?? ""
+        }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            parent.onSubmit()
+            textField.resignFirstResponder()
+            return false
+        }
+    }
+}
+
+private final class LocationSearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterDelegate {
+    @Published private(set) var completions: [MKLocalSearchCompletion] = []
+    private let completer = MKLocalSearchCompleter()
+
+    override init() {
+        super.init()
+        completer.resultTypes = [.address, .pointOfInterest]
+        completer.delegate = self
+    }
+
+    func update(query: String) {
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedQuery.isEmpty else {
+            clear()
+            return
+        }
+
+        completer.queryFragment = trimmedQuery
+    }
+
+    func clear() {
+        completer.queryFragment = ""
+        completions = []
+    }
+
+    func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
+        DispatchQueue.main.async {
+            self.completions = completer.results
+        }
+    }
+
+    func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
+        DispatchQueue.main.async {
+            self.completions = []
+        }
     }
 }
 
@@ -901,6 +1230,7 @@ struct ShareSheetView: UIViewControllerRepresentable {
 struct AppSearchBar: View {
     @Binding var text: String
     let prompt: String
+    var onSubmit: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 10) {
@@ -911,6 +1241,9 @@ struct AppSearchBar: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
+                .onSubmit {
+                    onSubmit?()
+                }
 
             if !text.isEmpty {
                 Button {

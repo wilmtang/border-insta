@@ -68,13 +68,23 @@ enum AspectRatio: String, CaseIterable, Identifiable, Codable {
 
     var id: String { rawValue }
 
+    static let popularOrder: [AspectRatio] = [
+        .portrait,
+        .square,
+        .story,
+        .landscape,
+        .classicPortrait,
+        .classicLandscape,
+        .tall
+    ]
+
     var title: String {
         switch self {
-        case .square: return "Square Post"
-        case .portrait: return "Tall Feed Post"
-        case .classicPortrait: return "Portrait"
-        case .classicLandscape: return "Landscape"
-        case .landscape: return "Wide Post"
+        case .square: return "Square"
+        case .portrait: return "Feed Portrait"
+        case .classicPortrait: return "Portrait Crop"
+        case .classicLandscape: return "Landscape Crop"
+        case .landscape: return "Wide Landscape"
         case .story: return "Story / Reel"
         case .tall: return "Tall Canvas"
         }
@@ -82,13 +92,13 @@ enum AspectRatio: String, CaseIterable, Identifiable, Codable {
 
     var description: String {
         switch self {
-        case .square: return "Instagram square post"
-        case .portrait: return "Instagram tallest feed photo"
-        case .classicPortrait: return "Classic 3:4 portrait"
-        case .classicLandscape: return "Classic 4:3 landscape"
-        case .landscape: return "Instagram wide landscape post"
-        case .story: return "Instagram Story and Reels"
-        case .tall: return "Extra-tall vertical canvas"
+        case .square: return "Most common post"
+        case .portrait: return "Tallest feed crop"
+        case .classicPortrait: return "Classic portrait"
+        case .classicLandscape: return "Classic landscape"
+        case .landscape: return "Wide feed crop"
+        case .story: return "Stories and Reels"
+        case .tall: return "Extra-tall canvas"
         }
     }
 
@@ -437,8 +447,35 @@ enum MetadataKeepGroup: String, CaseIterable, Identifiable, Codable {
         }
     }
 
+    var summary: String {
+        switch self {
+        case .captureDate:
+            return "Date fields can reveal when media was captured, digitized, edited, or imported."
+        case .camera:
+            return "Camera and device identifiers can reveal the hardware used to create the media."
+        case .lens:
+            return "Lens fields describe the optics and focal length used at capture."
+        case .exposure:
+            return "Exposure fields describe capture settings such as shutter speed, aperture, ISO, flash, and metering."
+        case .gps:
+            return "GPS fields can reveal precise capture coordinates, direction, altitude, or movement."
+        case .dimensions:
+            return "Dimension and orientation fields tell apps how the stored pixels should be sized and displayed."
+        case .colorProfile:
+            return "Color fields help apps preserve appearance across screens and editing software."
+        case .software:
+            return "Software fields can reveal the app, OS, or computer that created or last processed the media."
+        case .other:
+            return "Vendor-specific or uncommon fields may be undocumented. Keep only what your export needs."
+        }
+    }
+
     static func group(for path: String) -> MetadataKeepGroup {
         let lowercasedPath = path.lowercased()
+
+        if MetadataPathClassifier.isAppleMakerNote(lowercasedPath) {
+            return .other
+        }
 
         if lowercasedPath.contains("{gps}") ||
             lowercasedPath.contains("iso6709") ||
@@ -452,9 +489,7 @@ enum MetadataKeepGroup: String, CaseIterable, Identifiable, Codable {
             return .captureDate
         }
 
-        if lowercasedPath.contains("make") ||
-            lowercasedPath.contains("model") ||
-            lowercasedPath.contains("camera") {
+        if MetadataPathClassifier.isCameraIdentity(lowercasedPath) {
             return .camera
         }
 
@@ -495,6 +530,37 @@ enum MetadataKeepGroup: String, CaseIterable, Identifiable, Codable {
         }
 
         return .other
+    }
+}
+
+private enum MetadataPathClassifier {
+    static func isAppleMakerNote(_ lowercasedPath: String) -> Bool {
+        lowercasedPath.contains("makerapple") ||
+            lowercasedPath.contains("makernote") ||
+            lowercasedPath.contains("maker note")
+    }
+
+    static func isCameraIdentity(_ lowercasedPath: String) -> Bool {
+        let segments = segments(in: lowercasedPath)
+
+        return segments.contains("make") ||
+            segments.contains("model") ||
+            segments.contains("camera")
+    }
+
+    static func containsSegment(_ segment: String, in lowercasedPath: String) -> Bool {
+        segments(in: lowercasedPath).contains(Substring(segment))
+    }
+
+    private static func segments(in lowercasedPath: String) -> [Substring] {
+        lowercasedPath.split { character in
+            character == "." ||
+                character == "{" ||
+                character == "}" ||
+                character == "_" ||
+                character == "-" ||
+                character == " "
+        }
     }
 }
 
@@ -555,50 +621,148 @@ extension MetadataEntry {
     var fieldDescription: String? {
         let lowercasedPath = path.lowercased()
 
+        if MetadataPathClassifier.isAppleMakerNote(lowercasedPath) {
+            return nil
+        }
+
         if lowercasedPath.contains("datetimeoriginal") {
-            return "When the photo was originally captured by the camera."
+            return "Original shutter/capture timestamp."
         }
 
         if lowercasedPath.contains("datetimedigitized") {
-            return "When the image became a digital file. This can differ from capture time for scanned or imported media."
+            return "Timestamp for when the source became a digital file."
         }
 
-        if lowercasedPath.contains("datetime") || lowercasedPath.contains("creationdate") {
-            return "A timestamp that can reveal when the media was captured, edited, or imported."
+        if lowercasedPath.contains("offsettime") {
+            return "Time zone offset paired with a capture or edit timestamp."
         }
 
-        if lowercasedPath.contains("latitude") || lowercasedPath.contains("longitude") {
-            return "GPS coordinates can reveal the exact place where the media was captured."
+        if lowercasedPath.contains("creationdate") || lowercasedPath.contains("datetime") {
+            return "Container or file timestamp; it may reflect capture, import, or later processing."
+        }
+
+        if lowercasedPath.contains("iso6709") {
+            return "Compact location string containing latitude and longitude, and sometimes altitude."
+        }
+
+        if lowercasedPath.contains("latituderef") {
+            return "North/south hemisphere marker for the latitude value."
+        }
+
+        if lowercasedPath.contains("latitude") {
+            return "North/south coordinate component of the capture location."
+        }
+
+        if lowercasedPath.contains("longituderef") {
+            return "East/west hemisphere marker for the longitude value."
+        }
+
+        if lowercasedPath.contains("longitude") {
+            return "East/west coordinate component of the capture location."
+        }
+
+        if lowercasedPath.contains("altituderef") {
+            return "Whether the altitude value is above or below sea level."
         }
 
         if lowercasedPath.contains("altitude") {
-            return "GPS altitude records approximate elevation at the capture location."
+            return "Approximate elevation recorded at the capture location."
         }
 
-        if lowercasedPath.contains("make") || lowercasedPath.contains("model") {
-            return "Camera or device model information can identify the hardware used."
+        if lowercasedPath.contains("direction") || lowercasedPath.contains("bearing") {
+            return "Compass direction associated with the camera or movement."
+        }
+
+        if lowercasedPath.contains("speed") {
+            return "Movement speed recorded by location metadata."
+        }
+
+        if MetadataPathClassifier.containsSegment("make", in: lowercasedPath) {
+            return "Camera or device manufacturer name."
+        }
+
+        if MetadataPathClassifier.containsSegment("model", in: lowercasedPath) {
+            return "Specific camera or device model name."
+        }
+
+        if lowercasedPath.contains("serial") {
+            return "Unique hardware identifier. This is more identifying than a model name."
+        }
+
+        if lowercasedPath.contains("lensmake") {
+            return "Lens manufacturer name."
+        }
+
+        if lowercasedPath.contains("lensmodel") {
+            return "Specific lens model name."
+        }
+
+        if lowercasedPath.contains("focallength") {
+            return "Lens focal length recorded for the shot."
         }
 
         if lowercasedPath.contains("lens") {
-            return "Lens metadata describes the lens model or optical settings used for capture."
+            return "Lens-specific capture metadata."
         }
 
-        if lowercasedPath.contains("software") || lowercasedPath.contains("hostcomputer") {
-            return "Software tags can reveal the app, OS, or computer that last processed the media."
+        if lowercasedPath.contains("exposuretime") || lowercasedPath.contains("shutter") {
+            return "Shutter duration used for the capture."
+        }
+
+        if lowercasedPath.contains("fnumber") || lowercasedPath.contains("aperture") {
+            return "Aperture value used for the capture."
+        }
+
+        if lowercasedPath.contains("iso") || lowercasedPath.contains("ispeed") {
+            return "Sensor sensitivity setting used for the capture."
+        }
+
+        if lowercasedPath.contains("flash") {
+            return "Whether flash fired and related flash mode details."
+        }
+
+        if lowercasedPath.contains("metering") {
+            return "Exposure metering mode used by the camera."
+        }
+
+        if lowercasedPath.contains("brightness") {
+            return "Scene brightness estimate recorded by the camera."
+        }
+
+        if lowercasedPath.contains("hdr") || lowercasedPath.contains("dynamicrange") {
+            return "HDR or dynamic range metadata used to describe highlight handling."
         }
 
         if lowercasedPath.contains("orientation") {
             return "Orientation tells apps how to rotate the stored pixels for display."
         }
 
-        if lowercasedPath.contains("icc") || lowercasedPath.contains("profile") ||
-            lowercasedPath.contains("color") {
-            return "Color profile data helps preserve color and brightness appearance across displays."
+        if lowercasedPath.contains("pixelwidth") || lowercasedPath.hasSuffix("width") {
+            return "Stored pixel width."
         }
 
-        if lowercasedPath.contains("brightness") || lowercasedPath.contains("hdr") ||
-            lowercasedPath.contains("dynamicrange") {
-            return "Brightness and dynamic range tags help describe highlight detail and HDR-related capture behavior."
+        if lowercasedPath.contains("pixelheight") || lowercasedPath.hasSuffix("height") {
+            return "Stored pixel height."
+        }
+
+        if lowercasedPath.contains("resolution") {
+            return "Image resolution metadata used by some layout and print workflows."
+        }
+
+        if lowercasedPath.contains("icc") || lowercasedPath.contains("profile") {
+            return "Embedded color profile used for color-managed display or editing."
+        }
+
+        if lowercasedPath.contains("colorspace") || lowercasedPath.contains("colormodel") {
+            return "Color encoding model used by the media."
+        }
+
+        if lowercasedPath.contains("software") {
+            return "App or system software that created or last wrote the media."
+        }
+
+        if lowercasedPath.contains("hostcomputer") {
+            return "Computer or OS name associated with the last write."
         }
 
         return nil

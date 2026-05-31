@@ -7,6 +7,7 @@ struct ImageEditorView: View {
     @State private var player = AVPlayer()
     @State private var playerURL: URL?
     @State private var isPlaying = false
+    @State private var playbackTimeObserver: Any?
 
     private static let hdrCIContext = CIContext(
         options: [
@@ -135,8 +136,11 @@ struct ImageEditorView: View {
         }
         .onChange(of: isPlaying) { _, shouldPlay in
             if shouldPlay {
+                startPlaybackPositionSync()
                 player.play()
             } else {
+                syncFramePositionFromPlayer()
+                stopPlaybackPositionSync()
                 player.pause()
             }
         }
@@ -146,11 +150,13 @@ struct ImageEditorView: View {
                 return
             }
 
+            syncFramePosition(for: .zero)
             isPlaying = false
             player.seek(to: .zero)
         }
         .onDisappear {
             isPlaying = false
+            stopPlaybackPositionSync()
             player.pause()
         }
     }
@@ -259,11 +265,56 @@ struct ImageEditorView: View {
         .accessibilityLabel(isPlaying ? "Pause preview" : "Play preview")
     }
 
+    private func startPlaybackPositionSync() {
+        guard playbackTimeObserver == nil else { return }
+
+        playbackTimeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.1, preferredTimescale: 600),
+            queue: .main
+        ) { time in
+            syncFramePosition(for: time)
+        }
+    }
+
+    private func stopPlaybackPositionSync() {
+        guard let playbackTimeObserver else { return }
+        player.removeTimeObserver(playbackTimeObserver)
+        self.playbackTimeObserver = nil
+    }
+
+    private func syncFramePositionFromPlayer() {
+        syncFramePosition(for: player.currentTime())
+    }
+
+    private func syncFramePosition(for time: CMTime) {
+        let seconds = CMTimeGetSeconds(time)
+        guard seconds.isFinite else { return }
+
+        let duration: Double?
+        if viewModel.selectedMediaKind == .video {
+            duration = viewModel.selectedVideoDuration
+        } else if viewModel.isLivePhoto {
+            duration = viewModel.livePhotoDuration
+        } else {
+            duration = nil
+        }
+
+        guard let duration, duration > 0 else { return }
+
+        let progress = min(1, max(0, seconds / duration))
+        if viewModel.selectedMediaKind == .video {
+            viewModel.videoFramePosition = progress
+        } else if viewModel.isLivePhoto {
+            viewModel.livePhotoKeyFramePosition = progress
+        }
+    }
+
     private func configurePlayer(for url: URL?) {
         guard playerURL != url else { return }
 
         playerURL = url
         isPlaying = false
+        stopPlaybackPositionSync()
         player.pause()
 
         guard let url else {

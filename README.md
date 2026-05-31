@@ -6,22 +6,22 @@ SquareFit is a native iOS app for turning photos and common iPhone video formats
 
 - Pick photos, Live Photos, and videos from the user's photo library with `PhotosPicker`.
 - Preview the final composition in a stable editor stage, so controls do not jump when switching between tall, wide, and square photos.
-- Play and pause video or Live Photo previews inside the editor.
+- Play and pause video or Live Photo previews inside the editor, with frame controls synced to playback position.
 - Split controls into Media edits and Border edits so quality, HDR, rotation, metadata, and frame tools are separate from padding and canvas controls.
 - Choose white, black, blurred, gradient, or custom color backgrounds.
 - Adjust foreground media scale, rotation, aspect ratio, background, and HDR/brightness boost.
-- Export in 1:1, 4:5, 3:4, 4:3, 16:9, 9:16, or 6:16 formats, with short Instagram-oriented ratio descriptions in the editor.
+- Export in 1:1, 4:5, 3:4, 4:3, 16:9, 9:16, or 6:16 formats with compact social-oriented labels in the editor.
 - Switch between Add Border and Original Frame output. Original Frame lets the app work as a pure metadata viewer/editor without adding padding.
 - Search, review, remove, and edit EXIF/photo metadata and QuickTime/video metadata.
-- Review privacy-sensitive metadata first, including location, capture time, camera/device, lens, software, and ownership-like fields.
+- Review privacy-sensitive metadata first, including location, capture time, camera/device, lens, software, and ownership-like fields. Proprietary Apple MakerNote fields are identified separately from camera make/model fields.
 - Edit timestamp fields with a date and time picker.
-- Edit GPS metadata with a map, tap-to-set coordinates, address search, coordinate fields, and remove-location action.
+- Edit GPS metadata with a map, tap-to-set coordinates, MapKit address suggestions, coordinate fields, and remove-location action.
 - Hide the large location editor unless the media already has GPS data or the user searches for location fields.
 - Extract a still frame from a video or Live Photo with a thumbnail timeline scrubber and export it as an image using the current quality setting.
-- See red dots on editor tools that have changed the current photo or video.
+- See red dots on editor tools that have changed the current photo or video, then long-press a marked tool to reset only that edit group.
 - Reset edits without discarding the imported media.
 - Restore the current editing session when the app is backgrounded, quit, or later relaunched.
-- Batch export photos and videos with either current editor settings or saved batch settings.
+- Batch export photos and videos with either current editor settings or saved batch settings, including searchable saved presets and clearer preset actions.
 - Choose export quality:
   - Instagram: feed-ready output size with JPEG quality 0.9.
   - High: up to 2x the Instagram size with JPEG quality 0.96.

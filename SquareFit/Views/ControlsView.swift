@@ -6,6 +6,8 @@ struct ControlsView: View {
     @State private var selectedGroup: EditControlGroup = .media
     @State private var selectedMediaPanel: MediaEditPanel = .quality
     @State private var selectedBorderPanel: BorderEditPanel = .output
+    @State private var resetTarget: EditControlResetTarget?
+    @State private var isCustomColorPickerPresented = false
 
     var body: some View {
         VStack(spacing: 16) {
@@ -13,10 +15,59 @@ struct ControlsView: View {
             groupHeader
             controlPanelBar
             panelContent
-            savePresetSection
         }
         .padding(16)
         .glassPanel()
+        .confirmationDialog(
+            "Reset \(resetTarget?.label ?? "Edit")?",
+            isPresented: Binding {
+                resetTarget != nil
+            } set: { isPresented in
+                if !isPresented {
+                    resetTarget = nil
+                }
+            },
+            titleVisibility: .visible
+        ) {
+            if let resetTarget {
+                Button("Reset \(resetTarget.label)", role: .destructive) {
+                    reset(resetTarget)
+                    self.resetTarget = nil
+                }
+            }
+
+            Button("Cancel", role: .cancel) {
+                resetTarget = nil
+            }
+        } message: {
+            Text("Only this edit group will change.")
+        }
+        .sheet(isPresented: $isCustomColorPickerPresented) {
+            NavigationStack {
+                Form {
+                    ColorPicker(
+                        "Background Color",
+                        selection: Binding {
+                            viewModel.customBackgroundColor
+                        } set: { color in
+                            viewModel.customBackgroundColor = color
+                            viewModel.backgroundType = .custom
+                        },
+                        supportsOpacity: false
+                    )
+                }
+                .navigationTitle("Background Color")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Done") {
+                            isCustomColorPickerPresented = false
+                        }
+                    }
+                }
+            }
+            .presentationDetents([.height(220), .medium])
+        }
         .onChange(of: viewModel.outputMode) {
             guard availableBorderPanels.contains(selectedBorderPanel) else {
                 selectedBorderPanel = .output
@@ -40,12 +91,13 @@ struct ControlsView: View {
     // MARK: - Sections
 
     private var availableMediaPanels: [MediaEditPanel] {
-        var panels: [MediaEditPanel] = [.quality, .hdr, .rotate]
+        var panels: [MediaEditPanel] = [.quality, .rotate]
 
         if viewModel.selectedMediaKind == .video || viewModel.isLivePhoto {
             panels.append(.frame)
         }
 
+        panels.append(.hdr)
         return panels
     }
 
@@ -69,30 +121,25 @@ struct ControlsView: View {
     }
 
     private var groupHeader: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Label(selectedGroup.title, systemImage: selectedGroup.icon)
-                .font(.subheadline)
-                .fontWeight(.semibold)
-                .foregroundStyle(.secondary)
-
-            Text(selectedGroup.detail)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
+        Label(selectedGroup.title, systemImage: selectedGroup.icon)
+            .font(.subheadline)
+            .fontWeight(.semibold)
+            .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var controlPanelBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 switch selectedGroup {
                 case .media:
-                    ForEach(availableMediaPanels) { panel in
+                    ForEach(availableMediaPanels.filter { $0 != .hdr }) { panel in
                         EditControlPanelButton(
                             label: panel.label,
                             icon: panel.icon,
                             isSelected: selectedMediaPanel == panel,
-                            showsEditedDot: isEdited(panel)
+                            showsEditedDot: isEdited(panel),
+                            longPressAction: { resetTarget = .media(panel) }
                         ) {
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
                                 selectedMediaPanel = panel
@@ -106,8 +153,23 @@ struct ControlsView: View {
                             icon: "tag",
                             isSelected: false,
                             showsEditedDot: viewModel.hasMetadataEdits,
+                            longPressAction: { resetTarget = .metadata },
                             action: presentMetadataEditor
                         )
+                    }
+
+                    if availableMediaPanels.contains(.hdr) {
+                        EditControlPanelButton(
+                            label: MediaEditPanel.hdr.label,
+                            icon: MediaEditPanel.hdr.icon,
+                            isSelected: selectedMediaPanel == .hdr,
+                            showsEditedDot: isEdited(.hdr),
+                            longPressAction: { resetTarget = .media(.hdr) }
+                        ) {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                selectedMediaPanel = .hdr
+                            }
+                        }
                     }
 
                 case .border:
@@ -116,7 +178,8 @@ struct ControlsView: View {
                             label: panel.label,
                             icon: panel.icon,
                             isSelected: selectedBorderPanel == panel,
-                            showsEditedDot: isEdited(panel)
+                            showsEditedDot: isEdited(panel),
+                            longPressAction: { resetTarget = .border(panel) }
                         ) {
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
                                 selectedBorderPanel = panel
@@ -189,29 +252,34 @@ struct ControlsView: View {
                 .fontWeight(.semibold)
                 .foregroundStyle(.secondary)
 
-            HStack(spacing: 0) {
-                ForEach(BackgroundType.allCases.filter { $0 != .custom }) { type in
-                    BackgroundButton(
-                        type: type,
-                        isSelected: viewModel.backgroundType == type,
-                        customColor: viewModel.customBackgroundColor
-                    ) {
-                        withAnimation(.spring(response: 0.3)) {
-                            viewModel.backgroundType = type
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(BackgroundType.allCases.filter { $0 != .custom }) { type in
+                        BackgroundButton(
+                            type: type,
+                            isSelected: viewModel.backgroundType == type,
+                            customColor: viewModel.customBackgroundColor
+                        ) {
+                            withAnimation(.spring(response: 0.3)) {
+                                viewModel.backgroundType = type
+                            }
                         }
                     }
-                }
 
-                CustomBackgroundColorPicker(
-                    color: Binding {
-                        viewModel.customBackgroundColor
-                    } set: { color in
-                        viewModel.customBackgroundColor = color
-                        viewModel.backgroundType = .custom
-                    },
-                    isSelected: viewModel.backgroundType == .custom
-                )
+                    CustomBackgroundColorPicker(
+                        color: viewModel.customBackgroundColor,
+                        isSelected: viewModel.backgroundType == .custom
+                    ) {
+                        withAnimation(.spring(response: 0.3)) {
+                            viewModel.backgroundType = .custom
+                        }
+                        isCustomColorPickerPresented = true
+                    }
+                }
+                .padding(.horizontal, 2)
+                .padding(.vertical, 6)
             }
+            .scrollClipDisabled()
         }
     }
 
@@ -317,7 +385,7 @@ struct ControlsView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    ForEach(AspectRatio.allCases) { ratio in
+                    ForEach(AspectRatio.popularOrder) { ratio in
                         AspectRatioButton(
                             ratio: ratio,
                             isSelected: viewModel.aspectRatio == ratio
@@ -414,19 +482,6 @@ struct ControlsView: View {
         }
     }
 
-    private var savePresetSection: some View {
-        Button {
-            viewModel.saveCurrentPreset()
-        } label: {
-            Label("Save Current Settings for Batch", systemImage: "tray.and.arrow.down")
-                .font(.subheadline)
-                .fontWeight(.semibold)
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.regular)
-    }
-
     private func isEdited(_ panel: MediaEditPanel) -> Bool {
         switch panel {
         case .quality:
@@ -436,7 +491,7 @@ struct ControlsView: View {
         case .rotate:
             return abs(viewModel.rotationDegrees) >= 0.01
         case .frame:
-            return viewModel.hasFrameSelectionEdits
+            return false
         }
     }
 
@@ -452,6 +507,65 @@ struct ControlsView: View {
             return abs(viewModel.scale - 0.85) >= 0.001
         case .ratio:
             return viewModel.aspectRatio != .square
+        }
+    }
+
+    private func reset(_ panel: MediaEditPanel) {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+            switch panel {
+            case .quality:
+                viewModel.exportQuality = .original
+            case .hdr:
+                viewModel.hdrBoost = 0
+            case .rotate:
+                viewModel.rotationDegrees = 0
+            case .frame:
+                resetFrameSelection()
+            }
+        }
+    }
+
+    private func reset(_ panel: BorderEditPanel) {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+            switch panel {
+            case .output:
+                viewModel.outputMode = .framed
+            case .background:
+                viewModel.backgroundType = .white
+                viewModel.selectedGradient = .sunset
+                viewModel.customBackgroundHex = "F2F2F7"
+            case .fit:
+                viewModel.scale = 0.85
+            case .ratio:
+                viewModel.aspectRatio = .square
+            }
+        }
+    }
+
+    private func resetMetadataEdits() {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+            viewModel.metadataEntries = viewModel.originalMetadataEntries
+        }
+    }
+
+    private func resetFrameSelection() {
+        if viewModel.selectedMediaKind == .video {
+            viewModel.videoFramePosition = 0.05
+            Task { await viewModel.refreshVideoFramePreview() }
+        } else if viewModel.isLivePhoto {
+            viewModel.livePhotoKeyFramePosition = 0
+            Task { await viewModel.applyLivePhotoKeyFrame() }
+        }
+    }
+
+    private func reset(_ target: EditControlResetTarget) {
+        switch target {
+        case .media(let panel):
+            reset(panel)
+        case .border(let panel):
+            reset(panel)
+        case .metadata:
+            resetMetadataEdits()
         }
     }
 }
@@ -473,15 +587,6 @@ private enum EditControlGroup: String, CaseIterable, Identifiable {
         switch self {
         case .media: return "Media Edits"
         case .border: return "Border Edits"
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .media:
-            return "Quality, HDR, rotation, metadata, and frame tools."
-        case .border:
-            return "Padding, background, fit, and export ratio."
         }
     }
 
@@ -547,11 +652,34 @@ private enum BorderEditPanel: String, CaseIterable, Identifiable {
     }
 }
 
+private enum EditControlResetTarget: Identifiable {
+    case media(MediaEditPanel)
+    case border(BorderEditPanel)
+    case metadata
+
+    var id: String {
+        switch self {
+        case .media(let panel): return "media-\(panel.rawValue)"
+        case .border(let panel): return "border-\(panel.rawValue)"
+        case .metadata: return "metadata"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .media(let panel): return panel.label
+        case .border(let panel): return panel.label
+        case .metadata: return "Metadata"
+        }
+    }
+}
+
 private struct EditControlPanelButton: View {
     let label: String
     let icon: String
     let isSelected: Bool
     let showsEditedDot: Bool
+    var longPressAction: (() -> Void)?
     let action: () -> Void
 
     var body: some View {
@@ -562,13 +690,15 @@ private struct EditControlPanelButton: View {
                     .frame(width: 30, height: 24)
 
                 Text(label)
-                    .font(.caption2)
+                    .font(.system(size: 10.5, weight: .semibold))
                     .fontWeight(.semibold)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.78)
+                    .minimumScaleFactor(0.6)
+                    .allowsTightening(true)
+                    .multilineTextAlignment(.center)
             }
             .foregroundStyle(isSelected ? .white : .primary)
-            .frame(width: 76, height: 62)
+            .frame(width: 78, height: 62)
             .background(isSelected ? Color.blue : Color.primary.opacity(0.06))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
@@ -581,11 +711,21 @@ private struct EditControlPanelButton: View {
                         .fill(.red)
                         .frame(width: 9, height: 9)
                         .overlay(Circle().stroke(.white.opacity(0.9), lineWidth: 1.5))
-                        .offset(x: 4, y: -4)
+                        .padding(5)
+                        .transaction { transaction in
+                            transaction.animation = nil
+                        }
                 }
             }
         }
         .buttonStyle(.plain)
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.45)
+                .onEnded { _ in
+                    guard showsEditedDot else { return }
+                    longPressAction?()
+                }
+        )
         .accessibilityLabel(label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -599,11 +739,12 @@ private struct BackgroundButton: View {
     let customColor: Color
     let action: () -> Void
 
-    @ScaledMetric(relativeTo: .body) private var previewSize: CGFloat = 46
+    private let previewSize: CGFloat = 42
+    private let itemWidth: CGFloat = 52
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 8) {
+            VStack(spacing: 9) {
                 backgroundPreview
                     .frame(width: previewSize, height: previewSize)
                     .clipShape(Circle())
@@ -625,8 +766,9 @@ private struct BackgroundButton: View {
                     .foregroundStyle(isSelected ? .blue : .secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                    .frame(width: itemWidth)
             }
-            .frame(maxWidth: .infinity)
+            .frame(width: itemWidth)
         }
         .buttonStyle(.plain)
         .scaleEffect(isSelected ? 1.04 : 1.0)
@@ -670,15 +812,19 @@ private struct BackgroundButton: View {
 }
 
 private struct CustomBackgroundColorPicker: View {
-    @Binding var color: Color
+    let color: Color
     let isSelected: Bool
+    let action: () -> Void
+
+    private let previewSize: CGFloat = 42
+    private let itemWidth: CGFloat = 52
 
     var body: some View {
-        ColorPicker(selection: $color, supportsOpacity: false) {
-            VStack(spacing: 8) {
+        Button(action: action) {
+            VStack(spacing: 9) {
                 Circle()
                     .fill(color)
-                    .frame(width: 46, height: 46)
+                    .frame(width: previewSize, height: previewSize)
                     .overlay(
                         Circle()
                             .stroke(isSelected ? Color.blue : Color.gray.opacity(0.3), lineWidth: isSelected ? 2.5 : 1)
@@ -696,11 +842,14 @@ private struct CustomBackgroundColorPicker: View {
                     .foregroundStyle(isSelected ? .blue : .secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                    .frame(width: itemWidth)
             }
-            .frame(maxWidth: .infinity)
+            .frame(width: itemWidth)
         }
-        .frame(maxWidth: .infinity)
+        .buttonStyle(.plain)
+        .contentShape(Rectangle())
         .accessibilityLabel("Custom background color")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -773,25 +922,20 @@ private struct AspectRatioButton: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(spacing: 4) {
                 Text(ratio.rawValue)
                     .font(.headline)
                     .fontWeight(.semibold)
                     .monospacedDigit()
 
                 Text(ratio.title)
-                    .font(.caption)
+                    .font(.caption2)
                     .fontWeight(.semibold)
                     .lineLimit(1)
-
-                Text(ratio.description)
-                    .font(.caption2)
-                    .foregroundStyle(isSelected ? .white.opacity(0.78) : .secondary)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.82)
+                    .minimumScaleFactor(0.78)
+                    .multilineTextAlignment(.center)
             }
-            .frame(width: 142, height: 84, alignment: .leading)
-            .padding(.horizontal, 12)
+            .frame(width: 112, height: 68)
             .background(isSelected ? Color.blue : Color.primary.opacity(0.05))
             .foregroundStyle(isSelected ? .white : .primary)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -824,11 +968,9 @@ private struct VideoFrameSelector: View {
             FrameTimelineScrubber(
                 frames: viewModel.videoPreviewFrames,
                 position: $viewModel.videoFramePosition,
-                isLoading: viewModel.isLoadingVideoFrame
+                isLoading: viewModel.isLoadingVideoFrame,
+                onScrubEnded: { Task { await viewModel.refreshVideoFramePreview() } }
             )
-            .onChange(of: viewModel.videoFramePosition) {
-                Task { await viewModel.refreshVideoFramePreview() }
-            }
 
             frameActions(
                 refreshAction: { Task { await viewModel.refreshVideoFramePreview() } },
@@ -854,11 +996,9 @@ private struct LivePhotoKeyFrameSelector: View {
             FrameTimelineScrubber(
                 frames: viewModel.livePhotoPreviewFrames,
                 position: $viewModel.livePhotoKeyFramePosition,
-                isLoading: viewModel.isLoadingLivePhotoFrames
+                isLoading: viewModel.isLoadingLivePhotoFrames,
+                onScrubEnded: { Task { await viewModel.applyLivePhotoKeyFrame() } }
             )
-            .onChange(of: viewModel.livePhotoKeyFramePosition) {
-                Task { await viewModel.applyLivePhotoKeyFrame() }
-            }
 
             frameActions(
                 refreshAction: { Task { await viewModel.applyLivePhotoKeyFrame() } },
@@ -922,6 +1062,7 @@ private struct FrameTimelineScrubber: View {
     let frames: [UIImage]
     @Binding var position: Double
     let isLoading: Bool
+    let onScrubEnded: () -> Void
 
     var body: some View {
         GeometryReader { proxy in
@@ -973,6 +1114,10 @@ private struct FrameTimelineScrubber: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         position = min(1, max(0, Double(value.location.x / width)))
+                    }
+                    .onEnded { value in
+                        position = min(1, max(0, Double(value.location.x / width)))
+                        onScrubEnded()
                     }
             )
         }
