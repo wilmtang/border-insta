@@ -4,12 +4,17 @@ import UIKit
 // MARK: - Background Type
 
 enum BackgroundType: String, CaseIterable, Identifiable, Codable {
-    case white, black, blur, gradient
+    case white, black, blur, gradient, custom
 
     var id: String { rawValue }
 
     var label: String {
-        rawValue.capitalized
+        switch self {
+        case .white, .black, .blur, .gradient:
+            return rawValue.capitalized
+        case .custom:
+            return "Custom"
+        }
     }
 
     var icon: String {
@@ -18,6 +23,7 @@ enum BackgroundType: String, CaseIterable, Identifiable, Codable {
         case .black: return "circle.fill"
         case .blur: return "drop.fill"
         case .gradient: return "paintpalette.fill"
+        case .custom: return "eyedropper"
         }
     }
 }
@@ -61,6 +67,30 @@ enum AspectRatio: String, CaseIterable, Identifiable, Codable {
     case tall = "6:16"
 
     var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .square: return "Square Post"
+        case .portrait: return "Tall Feed Post"
+        case .classicPortrait: return "Portrait"
+        case .classicLandscape: return "Landscape"
+        case .landscape: return "Wide Post"
+        case .story: return "Story / Reel"
+        case .tall: return "Tall Canvas"
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .square: return "Instagram square post"
+        case .portrait: return "Instagram tallest feed photo"
+        case .classicPortrait: return "Classic 3:4 portrait"
+        case .classicLandscape: return "Classic 4:3 landscape"
+        case .landscape: return "Instagram wide landscape post"
+        case .story: return "Instagram Story and Reels"
+        case .tall: return "Extra-tall vertical canvas"
+        }
+    }
 
     var value: CGFloat {
         switch self {
@@ -250,6 +280,7 @@ struct EditorSettings: Codable, Equatable {
     var outputMode: ExportMode = .framed
     var backgroundType: BackgroundType = .white
     var selectedGradient: GradientPreset = .sunset
+    var customBackgroundHex: String = "F2F2F7"
     var scale: CGFloat = 0.85
     var aspectRatio: AspectRatio = .square
     var exportQuality: ExportQuality = .original
@@ -261,6 +292,7 @@ struct EditorSettings: Codable, Equatable {
         outputMode: ExportMode = .framed,
         backgroundType: BackgroundType = .white,
         selectedGradient: GradientPreset = .sunset,
+        customBackgroundHex: String = "F2F2F7",
         scale: CGFloat = 0.85,
         aspectRatio: AspectRatio = .square,
         exportQuality: ExportQuality = .original,
@@ -271,6 +303,7 @@ struct EditorSettings: Codable, Equatable {
         self.outputMode = outputMode
         self.backgroundType = backgroundType
         self.selectedGradient = selectedGradient
+        self.customBackgroundHex = customBackgroundHex
         self.scale = scale
         self.aspectRatio = aspectRatio
         self.exportQuality = exportQuality
@@ -284,6 +317,7 @@ struct EditorSettings: Codable, Equatable {
         outputMode = try container.decodeIfPresent(ExportMode.self, forKey: .outputMode) ?? .framed
         backgroundType = try container.decodeIfPresent(BackgroundType.self, forKey: .backgroundType) ?? .white
         selectedGradient = try container.decodeIfPresent(GradientPreset.self, forKey: .selectedGradient) ?? .sunset
+        customBackgroundHex = try container.decodeIfPresent(String.self, forKey: .customBackgroundHex) ?? "F2F2F7"
         scale = try container.decodeIfPresent(CGFloat.self, forKey: .scale) ?? 0.85
         aspectRatio = try container.decodeIfPresent(AspectRatio.self, forKey: .aspectRatio) ?? .square
         exportQuality = try container.decodeIfPresent(ExportQuality.self, forKey: .exportQuality) ?? .original
@@ -296,6 +330,7 @@ struct EditorSettings: Codable, Equatable {
         case outputMode
         case backgroundType
         case selectedGradient
+        case customBackgroundHex
         case scale
         case aspectRatio
         case exportQuality
@@ -311,8 +346,17 @@ struct EditorSettings: Codable, Equatable {
         ]
 
         if outputMode == .framed {
+            let backgroundName = switch backgroundType {
+            case .gradient:
+                selectedGradient.label
+            case .custom:
+                "Custom Color"
+            case .white, .black, .blur:
+                backgroundType.label
+            }
+
             items.insert(
-                "Background: \(backgroundType == .gradient ? selectedGradient.label : backgroundType.label)",
+                "Background: \(backgroundName)",
                 at: 1
             )
             items.insert("Scale: \(Int(scale * 100))%", at: 2)
@@ -345,39 +389,12 @@ struct ExportedAssetBundle: Identifiable, Equatable {
     let urls: [URL]
 }
 
-enum EditableMediaKind: String {
+enum EditableMediaKind: String, Codable {
     case image
     case video
 }
 
 // MARK: - App Settings
-
-enum AppTextSize: String, CaseIterable, Identifiable, Codable {
-    case system
-    case large
-    case extraLarge
-    case accessibility
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .system: return "System"
-        case .large: return "Large"
-        case .extraLarge: return "Extra Large"
-        case .accessibility: return "Accessibility"
-        }
-    }
-
-    var dynamicTypeSize: DynamicTypeSize? {
-        switch self {
-        case .system: return nil
-        case .large: return .large
-        case .extraLarge: return .xxLarge
-        case .accessibility: return .accessibility2
-        }
-    }
-}
 
 enum MetadataKeepGroup: String, CaseIterable, Identifiable, Codable {
     case captureDate
@@ -584,10 +601,6 @@ extension MetadataEntry {
             return "Brightness and dynamic range tags help describe highlight detail and HDR-related capture behavior."
         }
 
-        if group == .other {
-            return "Less common metadata field. Remove it if you do not recognize it or do not need it in the export."
-        }
-
         return nil
     }
 
@@ -606,8 +619,7 @@ extension MetadataEntry {
 struct AppPreferences: Codable, Equatable {
     var showGridOverlay = false
     var showInfoButton = true
-    var enableLivePhotoKeyFramePicker = false
-    var textSize: AppTextSize = .system
+    var enableLivePhotoKeyFramePicker = true
     var keptMetadataGroups: Set<MetadataKeepGroup> = []
 }
 
@@ -640,7 +652,7 @@ extension CGSize {
 
 extension Color {
     init(hex: String) {
-        let hex = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        let hex = hex.normalizedHexColor
         var int: UInt64 = 0
         Scanner(string: hex).scanHexInt64(&int)
         let a, r, g, b: UInt64
@@ -661,5 +673,63 @@ extension Color {
             blue: Double(b) / 255,
             opacity: Double(a) / 255
         )
+    }
+}
+
+extension UIColor {
+    convenience init(hex: String) {
+        let hex = hex.normalizedHexColor
+        var int: UInt64 = 0
+        Scanner(string: hex).scanHexInt64(&int)
+
+        let r, g, b, a: CGFloat
+        switch hex.count {
+        case 3:
+            r = CGFloat((int >> 8) * 17) / 255
+            g = CGFloat((int >> 4 & 0xF) * 17) / 255
+            b = CGFloat((int & 0xF) * 17) / 255
+            a = 1
+        case 8:
+            a = CGFloat(int >> 24) / 255
+            r = CGFloat(int >> 16 & 0xFF) / 255
+            g = CGFloat(int >> 8 & 0xFF) / 255
+            b = CGFloat(int & 0xFF) / 255
+        default:
+            r = CGFloat(int >> 16 & 0xFF) / 255
+            g = CGFloat(int >> 8 & 0xFF) / 255
+            b = CGFloat(int & 0xFF) / 255
+            a = 1
+        }
+
+        self.init(red: r, green: g, blue: b, alpha: a)
+    }
+
+    var hexString: String {
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+
+        let color = cgColor.converted(
+            to: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            intent: .defaultIntent,
+            options: nil
+        ).map(UIColor.init(cgColor:)) ?? self
+
+        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+
+        return String(
+            format: "%02X%02X%02X",
+            Int(round(red * 255)),
+            Int(round(green * 255)),
+            Int(round(blue * 255))
+        )
+    }
+}
+
+private extension String {
+    var normalizedHexColor: String {
+        let hex = trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        return hex.isEmpty ? "000000" : hex
     }
 }

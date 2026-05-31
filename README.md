@@ -6,15 +6,21 @@ SquareFit is a native iOS app for turning photos and common iPhone video formats
 
 - Pick photos, Live Photos, and videos from the user's photo library with `PhotosPicker`.
 - Preview the final composition in a stable editor stage, so controls do not jump when switching between tall, wide, and square photos.
-- Choose white, black, blurred, or gradient backgrounds.
+- Play and pause video or Live Photo previews inside the editor.
+- Split controls into Media edits and Border edits so quality, HDR, rotation, metadata, and frame tools are separate from padding and canvas controls.
+- Choose white, black, blurred, gradient, or custom color backgrounds.
 - Adjust foreground media scale, rotation, aspect ratio, background, and HDR/brightness boost.
-- Export in 1:1, 4:5, 3:4, 4:3, 16:9, 9:16, or 6:16 formats.
+- Export in 1:1, 4:5, 3:4, 4:3, 16:9, 9:16, or 6:16 formats, with short Instagram-oriented ratio descriptions in the editor.
 - Switch between Add Border and Original Frame output. Original Frame lets the app work as a pure metadata viewer/editor without adding padding.
 - Search, review, remove, and edit EXIF/photo metadata and QuickTime/video metadata.
 - Review privacy-sensitive metadata first, including location, capture time, camera/device, lens, software, and ownership-like fields.
 - Edit timestamp fields with a date and time picker.
-- Edit GPS metadata with a map, address search, coordinate fields, and remove-location action.
-- Extract a still frame from a video with a frame slider and export it as an image using the current quality setting.
+- Edit GPS metadata with a map, tap-to-set coordinates, address search, coordinate fields, and remove-location action.
+- Hide the large location editor unless the media already has GPS data or the user searches for location fields.
+- Extract a still frame from a video or Live Photo with a thumbnail timeline scrubber and export it as an image using the current quality setting.
+- See red dots on editor tools that have changed the current photo or video.
+- Reset edits without discarding the imported media.
+- Restore the current editing session when the app is backgrounded, quit, or later relaunched.
 - Batch export photos and videos with either current editor settings or saved batch settings.
 - Choose export quality:
   - Instagram: feed-ready output size with JPEG quality 0.9.
@@ -37,10 +43,10 @@ SquareFit/
   Models/Types.swift                  Shared editor enums and export sizing
   Styles/GlassmorphismModifier.swift  Native material panel styles
   Utilities/SquareFitImageRenderer.swift
-  ViewModels/EditorViewModel.swift    Main-actor editor state and export flow
+  ViewModels/EditorViewModel.swift    Main-actor editor state, restore, and export flow
   Views/ContentView.swift             App shell, toolbar, preview stage, sharing
-  Views/ControlsView.swift            Editing controls
-  Views/ImageEditorView.swift         SwiftUI canvas preview
+  Views/ControlsView.swift            Media and border editing controls
+  Views/ImageEditorView.swift         SwiftUI canvas preview and playable media layer
   Views/UploaderView.swift            Photo picker entry view
 ```
 
@@ -62,5 +68,7 @@ The app is intentionally native-first:
 - Long export work runs off the main actor and returns temporary media URLs for the system share sheet.
 - Export rendering uses `UIGraphicsImageRenderer` with `format.scale = 1`, so the selected export size maps directly to output pixels.
 - The preview sits inside a fixed-height stage and fits the selected aspect ratio inside that stage. This keeps the controls visually stable while still showing the actual output crop.
+- The preview uses the same canvas math as export, with an AVPlayer layer overlaid for playable videos and Live Photos.
 - Video exports use AVFoundation. Original Frame exports can passthrough common iPhone video containers, while framed or HDR-adjusted exports use a Core Image video composition.
 - The metadata editor flattens readable image and video metadata into editable fields, prioritizes privacy-sensitive fields, and uses ImageIO/AVFoundation metadata writing during export.
+- Restorable editor state is saved in Application Support plus UserDefaults metadata so the current import can recover after app backgrounding or relaunch.

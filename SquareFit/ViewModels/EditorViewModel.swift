@@ -46,6 +46,7 @@ final class EditorViewModel {
     var selectedVideoThumbnail: UIImage?
     var selectedVideoDuration: Double?
     var originalImageData: Data?
+    var originalMetadataEntries: [MetadataEntry] = []
     var blurredPreview: UIImage?
     var metadataEntries: [MetadataEntry] = []
 
@@ -53,11 +54,13 @@ final class EditorViewModel {
 
     var videoFramePosition = 0.05
     var isLoadingVideoFrame = false
+    var videoPreviewFrames: [UIImage] = []
 
     // MARK: - Live Photo State
 
     var isLivePhoto = false
     var livePhotoVideoURL: URL?
+    var livePhotoDuration: Double?
     var livePhotoPreviewFrames: [UIImage] = []
     var livePhotoKeyFramePosition = 0.0
     var isLoadingLivePhotoFrames = false
@@ -67,6 +70,7 @@ final class EditorViewModel {
     var outputMode: ExportMode = .framed
     var backgroundType: BackgroundType = .white
     var selectedGradient: GradientPreset = .sunset
+    var customBackgroundHex: String = "F2F2F7"
     var scale: CGFloat = 0.85
     var aspectRatio: AspectRatio = .square
     var exportQuality: ExportQuality = .original
@@ -84,6 +88,9 @@ final class EditorViewModel {
     }
 
     var selectedBatchPresetID: UUID?
+    private var didAttemptSessionRestore = false
+    private var videoFrameRefreshGeneration = 0
+    private var livePhotoFrameRefreshGeneration = 0
 
     // MARK: - Export State
 
@@ -99,6 +106,10 @@ final class EditorViewModel {
         selectedImage != nil || selectedVideoURL != nil
     }
 
+    var hasUnsavedEdits: Bool {
+        hasEditedCurrentMedia || !batchItems.isEmpty
+    }
+
     var selectedPreviewImage: UIImage? {
         selectedImage ?? selectedVideoThumbnail
     }
@@ -110,12 +121,63 @@ final class EditorViewModel {
             return aspectRatio.value
         }
 
-        return max(0.1, image.size.width / image.size.height)
+        let sourceRatio = image.size.width / image.size.height
+        if Self.isQuarterTurn(rotationDegrees) {
+            return max(0.1, 1 / sourceRatio)
+        }
+
+        return max(0.1, sourceRatio)
     }
 
     var videoFrameTimestampText: String {
         guard let selectedVideoDuration else { return "Frame" }
         return Self.formattedTimestamp(seconds: selectedVideoDuration * videoFramePosition)
+    }
+
+    var livePhotoFrameTimestampText: String {
+        guard let livePhotoDuration else { return "Frame" }
+        return Self.formattedTimestamp(seconds: livePhotoDuration * livePhotoKeyFramePosition)
+    }
+
+    var customBackgroundColor: Color {
+        get { Color(hex: customBackgroundHex) }
+        set {
+            customBackgroundHex = UIColor(newValue).hexString
+        }
+    }
+
+    var playablePreviewURL: URL? {
+        if selectedMediaKind == .video {
+            return selectedVideoURL
+        }
+
+        if isLivePhoto {
+            return livePhotoVideoURL
+        }
+
+        return nil
+    }
+
+    var hasEditedCurrentMedia: Bool {
+        currentSettings != EditorSettings() ||
+            hasMetadataEdits ||
+            hasFrameSelectionEdits
+    }
+
+    var hasMetadataEdits: Bool {
+        metadataEntries != originalMetadataEntries
+    }
+
+    var hasFrameSelectionEdits: Bool {
+        if selectedMediaKind == .video {
+            return abs(videoFramePosition - 0.05) >= 0.001
+        }
+
+        if isLivePhoto {
+            return abs(livePhotoKeyFramePosition) >= 0.001
+        }
+
+        return false
     }
 
     var estimatedExportSizeText: String {
@@ -174,6 +236,7 @@ final class EditorViewModel {
             outputMode: outputMode,
             backgroundType: backgroundType,
             selectedGradient: selectedGradient,
+            customBackgroundHex: customBackgroundHex,
             scale: scale,
             aspectRatio: aspectRatio,
             exportQuality: exportQuality,
@@ -219,8 +282,10 @@ final class EditorViewModel {
     private func load(item: PhotosPickerItem) async throws {
         exportedBundle = nil
         exportErrorMessage = nil
+        Self.clearRestorableSession()
         resetLivePhotoState()
         resetVideoFrameState()
+        originalMetadataEntries = []
 
         if isVideoItem(item),
            let pickedMovie = try await item.loadTransferable(type: PickedMovie.self) {
@@ -231,7 +296,10 @@ final class EditorViewModel {
             selectedImage = nil
             originalImageData = nil
             metadataEntries = await VideoMetadataReader.entries(from: pickedMovie.url)
+            originalMetadataEntries = metadataEntries
+            videoPreviewFrames = (try? await Self.videoThumbnails(from: pickedMovie.url, count: 12)) ?? []
             generateBlurPreview(from: selectedVideoThumbnail)
+            persistRestorableSession()
             return
         }
 
@@ -247,11 +315,14 @@ final class EditorViewModel {
         selectedVideoDuration = nil
         originalImageData = data
         metadataEntries = ImageMetadataReader.entries(from: data)
+        originalMetadataEntries = metadataEntries
         generateBlurPreview(from: uiImage)
 
         if let itemIdentifier = item.itemIdentifier {
             await prepareLivePhotoFrames(assetIdentifier: itemIdentifier)
         }
+
+        persistRestorableSession()
     }
 
     // MARK: - Presets
@@ -260,6 +331,7 @@ final class EditorViewModel {
         outputMode = settings.outputMode
         backgroundType = settings.backgroundType
         selectedGradient = settings.selectedGradient
+        customBackgroundHex = settings.customBackgroundHex
         scale = settings.scale
         aspectRatio = settings.aspectRatio
         exportQuality = settings.exportQuality
@@ -425,23 +497,49 @@ final class EditorViewModel {
     func refreshVideoFramePreview() async {
         guard let selectedVideoURL, selectedMediaKind == .video else { return }
 
+        videoFrameRefreshGeneration += 1
+        let generation = videoFrameRefreshGeneration
         isLoadingVideoFrame = true
-        defer { isLoadingVideoFrame = false }
+        defer {
+            if generation == videoFrameRefreshGeneration {
+                isLoadingVideoFrame = false
+            }
+        }
 
         do {
             let frame = try await Self.videoThumbnail(
                 from: selectedVideoURL,
                 at: videoFramePosition
             )
+            guard generation == videoFrameRefreshGeneration else { return }
             selectedVideoThumbnail = frame
             generateBlurPreview(from: frame)
         } catch {
+            guard generation == videoFrameRefreshGeneration else { return }
             exportErrorMessage = error.localizedDescription
         }
     }
 
     func exportCurrentVideoFrame() async {
-        guard let selectedVideoURL, !isExporting else { return }
+        await exportCurrentStillFrame()
+    }
+
+    func exportCurrentStillFrame() async {
+        let sourceURL: URL?
+        let position: Double
+
+        if selectedMediaKind == .video {
+            sourceURL = selectedVideoURL
+            position = videoFramePosition
+        } else if isLivePhoto {
+            sourceURL = livePhotoVideoURL
+            position = livePhotoKeyFramePosition
+        } else {
+            sourceURL = nil
+            position = 0
+        }
+
+        guard let sourceURL, !isExporting else { return }
 
         isExporting = true
         exportErrorMessage = nil
@@ -449,8 +547,8 @@ final class EditorViewModel {
 
         do {
             let frame = try await Self.videoThumbnail(
-                from: selectedVideoURL,
-                at: videoFramePosition
+                from: sourceURL,
+                at: position
             )
             let settings = currentSettings
 
@@ -473,6 +571,7 @@ final class EditorViewModel {
         selectedVideoDuration = nil
         videoFramePosition = 0.05
         isLoadingVideoFrame = false
+        videoPreviewFrames = []
     }
 
     // MARK: - Metadata Editing
@@ -553,14 +652,19 @@ final class EditorViewModel {
     func applyLivePhotoKeyFrame() async {
         guard let livePhotoVideoURL else { return }
 
+        livePhotoFrameRefreshGeneration += 1
+        let generation = livePhotoFrameRefreshGeneration
+
         do {
             let frame = try await Self.videoThumbnail(
                 from: livePhotoVideoURL,
                 at: livePhotoKeyFramePosition
             )
+            guard generation == livePhotoFrameRefreshGeneration else { return }
             selectedImage = frame
             generateBlurPreview(from: frame)
         } catch {
+            guard generation == livePhotoFrameRefreshGeneration else { return }
             exportErrorMessage = error.localizedDescription
         }
     }
@@ -577,6 +681,7 @@ final class EditorViewModel {
 
             isLivePhoto = true
             livePhotoVideoURL = videoURL
+            livePhotoDuration = try? await Self.videoDuration(from: videoURL)
             livePhotoPreviewFrames = try await Self.videoThumbnails(from: videoURL, count: 7)
         } catch {
             resetLivePhotoState(keepingImage: true)
@@ -586,6 +691,7 @@ final class EditorViewModel {
     private func resetLivePhotoState(keepingImage: Bool = false) {
         isLivePhoto = false
         livePhotoVideoURL = nil
+        livePhotoDuration = nil
         livePhotoPreviewFrames = []
         livePhotoKeyFramePosition = 0
         isLoadingLivePhotoFrames = false
@@ -638,9 +744,170 @@ final class EditorViewModel {
         }
     }
 
+    // MARK: - Restorable Session
+
+    func restoreRestorableSessionIfNeeded() async {
+        guard !didAttemptSessionRestore else { return }
+        didAttemptSessionRestore = true
+
+        guard !hasSelectedMedia,
+              let session = Self.loadRestorableSession() else {
+            return
+        }
+
+        selectedItem = nil
+        batchItems = []
+        exportedBundle = nil
+        exportErrorMessage = nil
+        batchProgressText = nil
+        metadataEntries = session.metadataEntries
+        originalMetadataEntries = session.originalMetadataEntries ?? session.metadataEntries
+        apply(settings: session.settings)
+        videoFramePosition = session.videoFramePosition
+        livePhotoKeyFramePosition = session.livePhotoKeyFramePosition
+
+        switch session.mediaKind {
+        case .image:
+            guard let imageFilename = session.selectedImageFilename,
+                  let imageData = try? Data(contentsOf: Self.restorableSessionFileURL(named: imageFilename)),
+                  let image = UIImage(data: imageData) else {
+                Self.clearRestorableSession()
+                return
+            }
+
+            selectedMediaKind = .image
+            selectedImage = image
+            selectedVideoURL = nil
+            selectedVideoThumbnail = nil
+            selectedVideoDuration = nil
+            originalImageData = session.originalImageFilename.flatMap {
+                try? Data(contentsOf: Self.restorableSessionFileURL(named: $0))
+            }
+
+            if session.isLivePhoto,
+               let livePhotoVideoFilename = session.livePhotoVideoFilename {
+                let livePhotoURL = Self.restorableSessionFileURL(named: livePhotoVideoFilename)
+                if FileManager.default.fileExists(atPath: livePhotoURL.path) {
+                    isLivePhoto = true
+                    livePhotoVideoURL = livePhotoURL
+                    livePhotoDuration = try? await Self.videoDuration(from: livePhotoURL)
+                    livePhotoPreviewFrames = (try? await Self.videoThumbnails(from: livePhotoURL, count: 7)) ?? []
+                }
+            } else {
+                resetLivePhotoState(keepingImage: true)
+            }
+
+            generateBlurPreview(from: image)
+
+        case .video:
+            guard let videoFilename = session.videoFilename else {
+                Self.clearRestorableSession()
+                return
+            }
+
+            let videoURL = Self.restorableSessionFileURL(named: videoFilename)
+            guard FileManager.default.fileExists(atPath: videoURL.path) else {
+                Self.clearRestorableSession()
+                return
+            }
+
+            selectedMediaKind = .video
+            selectedImage = nil
+            selectedVideoURL = videoURL
+            if let selectedVideoDuration = session.selectedVideoDuration {
+                self.selectedVideoDuration = selectedVideoDuration
+            } else {
+                selectedVideoDuration = try? await Self.videoDuration(from: videoURL)
+            }
+            selectedVideoThumbnail = try? await Self.videoThumbnail(from: videoURL, at: videoFramePosition)
+            videoPreviewFrames = (try? await Self.videoThumbnails(from: videoURL, count: 12)) ?? []
+            resetLivePhotoState(keepingImage: true)
+            generateBlurPreview(from: selectedVideoThumbnail)
+        }
+    }
+
+    func persistRestorableSession() {
+        guard hasSelectedMedia else {
+            Self.clearRestorableSession()
+            return
+        }
+
+        do {
+            let directory = try Self.prepareRestorableSessionDirectory()
+            var session = RestorableEditorSession(
+                mediaKind: selectedVideoURL == nil ? .image : .video,
+                settings: currentSettings,
+                metadataEntries: metadataEntries,
+                originalMetadataEntries: originalMetadataEntries,
+                selectedVideoDuration: selectedVideoDuration,
+                videoFramePosition: videoFramePosition,
+                isLivePhoto: isLivePhoto,
+                livePhotoKeyFramePosition: livePhotoKeyFramePosition
+            )
+
+            if let selectedImage,
+               let imageData = selectedImage.jpegData(compressionQuality: 0.98) {
+                session.selectedImageFilename = RestorableSessionFilenames.selectedImage
+                try imageData.write(
+                    to: directory.appendingPathComponent(RestorableSessionFilenames.selectedImage),
+                    options: [.atomic]
+                )
+            }
+
+            if let originalImageData {
+                session.originalImageFilename = RestorableSessionFilenames.originalImage
+                try originalImageData.write(
+                    to: directory.appendingPathComponent(RestorableSessionFilenames.originalImage),
+                    options: [.atomic]
+                )
+            }
+
+            if let selectedVideoURL {
+                session.videoFilename = try Self.copyRestorableMedia(
+                    from: selectedVideoURL,
+                    fallbackFilename: RestorableSessionFilenames.video,
+                    to: directory
+                )
+            }
+
+            if let livePhotoVideoURL {
+                session.livePhotoVideoFilename = try Self.copyRestorableMedia(
+                    from: livePhotoVideoURL,
+                    fallbackFilename: RestorableSessionFilenames.livePhotoVideo,
+                    to: directory
+                )
+            }
+
+            Self.storeCodable(session, key: StorageKeys.restorableSession)
+        } catch {
+            exportErrorMessage = "Could not save the current edit for restore: \(error.localizedDescription)"
+        }
+    }
+
     // MARK: - Reset
 
     func reset() {
+        resetEditorSettings()
+        metadataEntries = originalMetadataEntries
+
+        if selectedMediaKind == .image,
+           let originalImageData,
+           let originalImage = UIImage(data: originalImageData) {
+            selectedImage = originalImage
+            generateBlurPreview(from: originalImage)
+        }
+
+        if selectedMediaKind == .video {
+            Task { await refreshVideoFramePreview() }
+        }
+
+        exportedBundle = nil
+        exportErrorMessage = nil
+        batchProgressText = nil
+        persistRestorableSession()
+    }
+
+    func clearSelectedMedia() {
         selectedItem = nil
         batchItems = []
         selectedMediaKind = nil
@@ -649,24 +916,35 @@ final class EditorViewModel {
         selectedVideoThumbnail = nil
         selectedVideoDuration = nil
         originalImageData = nil
+        originalMetadataEntries = []
         blurredPreview = nil
         metadataEntries = []
         resetLivePhotoState()
         resetVideoFrameState()
+        resetEditorSettings()
+        exportedBundle = nil
+        exportErrorMessage = nil
+        batchProgressText = nil
+        Self.clearRestorableSession()
+    }
+
+    private func resetEditorSettings() {
         outputMode = .framed
         backgroundType = .white
         selectedGradient = .sunset
+        customBackgroundHex = "F2F2F7"
         scale = 0.85
         aspectRatio = .square
         exportQuality = .original
         rotationDegrees = 0
         hdrBoost = 0
-        exportedBundle = nil
-        exportErrorMessage = nil
-        batchProgressText = nil
+        videoFramePosition = 0.05
+        livePhotoKeyFramePosition = 0
     }
 
     // MARK: - Private
+
+    private static let blurCIContext = CIContext()
 
     private func isVideoItem(_ item: PhotosPickerItem) -> Bool {
         item.supportedContentTypes.contains { type in
@@ -675,7 +953,8 @@ final class EditorViewModel {
     }
 
     private func generateBlurPreview(from image: UIImage?) {
-        guard let image, let ciImage = CIImage(image: image) else {
+        guard let image,
+              let ciImage = CIImage(image: Self.blurPreviewSource(from: image)) else {
             blurredPreview = nil
             return
         }
@@ -685,14 +964,39 @@ final class EditorViewModel {
         filter.radius = 40
 
         guard let output = filter.outputImage else { return }
-        let context = CIContext()
-        guard let cgImage = context.createCGImage(output, from: ciImage.extent) else { return }
+        guard let cgImage = Self.blurCIContext.createCGImage(output, from: ciImage.extent) else { return }
         blurredPreview = UIImage(cgImage: cgImage)
+    }
+
+    private static func blurPreviewSource(from image: UIImage) -> UIImage {
+        let maxLongEdge: CGFloat = 900
+        let longEdge = max(image.size.width, image.size.height)
+
+        guard longEdge > maxLongEdge, longEdge > 0 else {
+            return image
+        }
+
+        let scale = maxLongEdge / longEdge
+        let targetSize = CGSize(
+            width: image.size.width * scale,
+            height: image.size.height * scale
+        )
+        let renderer = UIGraphicsImageRenderer(size: targetSize)
+
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
     }
 
     private func normalizedRotation(_ degrees: Double) -> Double {
         let normalized = degrees.truncatingRemainder(dividingBy: 360)
         return normalized < 0 ? normalized + 360 : normalized
+    }
+
+    private static func isQuarterTurn(_ degrees: Double) -> Bool {
+        let rawDegrees = Int(degrees.rounded())
+        let normalized = (rawDegrees % 360 + 360) % 360
+        return normalized == 90 || normalized == 270
     }
 
     private func metadataCoordinateValue(names: [String], refNames: [String]) -> Double? {
@@ -822,6 +1126,63 @@ final class EditorViewModel {
         Self.storeCodable(savedBatches, key: StorageKeys.batchPresets)
     }
 
+    private static func loadRestorableSession() -> RestorableEditorSession? {
+        loadCodable(
+            RestorableEditorSession?.self,
+            key: StorageKeys.restorableSession,
+            fallback: nil
+        )
+    }
+
+    private static func clearRestorableSession() {
+        UserDefaults.standard.removeObject(forKey: StorageKeys.restorableSession)
+        try? FileManager.default.removeItem(at: restorableSessionDirectoryURL)
+    }
+
+    private static func prepareRestorableSessionDirectory() throws -> URL {
+        let directory = restorableSessionDirectoryURL
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true
+        )
+        return directory
+    }
+
+    private static func restorableSessionFileURL(named filename: String) -> URL {
+        restorableSessionDirectoryURL.appendingPathComponent(filename)
+    }
+
+    private static func copyRestorableMedia(
+        from sourceURL: URL,
+        fallbackFilename: String,
+        to directory: URL
+    ) throws -> String {
+        let extensionName = sourceURL.pathExtension.isEmpty
+            ? URL(fileURLWithPath: fallbackFilename).pathExtension
+            : sourceURL.pathExtension
+        let baseName = URL(fileURLWithPath: fallbackFilename).deletingPathExtension().lastPathComponent
+        let filename = "\(baseName).\(extensionName)"
+        let destinationURL = directory.appendingPathComponent(filename)
+
+        if sourceURL.standardizedFileURL == destinationURL.standardizedFileURL {
+            return filename
+        }
+
+        if FileManager.default.fileExists(atPath: destinationURL.path) {
+            try FileManager.default.removeItem(at: destinationURL)
+        }
+
+        try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
+        return filename
+    }
+
+    private static var restorableSessionDirectoryURL: URL {
+        FileManager.default
+            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SquareFit", isDirectory: true)
+            .appendingPathComponent("RestorableSession", isDirectory: true)
+    }
+
     private static func loadCodable<T: Decodable>(
         _ type: T.Type,
         key: String,
@@ -848,12 +1209,18 @@ final class EditorViewModel {
             let asset = AVAsset(url: url)
             let generator = AVAssetImageGenerator(asset: asset)
             generator.appliesPreferredTrackTransform = true
+            generator.requestedTimeToleranceBefore = CMTime(seconds: 0.08, preferredTimescale: 600)
+            generator.requestedTimeToleranceAfter = CMTime(seconds: 0.08, preferredTimescale: 600)
 
             let duration = try await asset.load(.duration)
             let durationSeconds = max(CMTimeGetSeconds(duration), 0.1)
             let clampedProgress = min(max(progress, 0), 1)
+            let frameSeconds = min(
+                durationSeconds * clampedProgress,
+                max(0, durationSeconds - 0.001)
+            )
             let time = CMTime(
-                seconds: durationSeconds * clampedProgress,
+                seconds: frameSeconds,
                 preferredTimescale: 600
             )
 
@@ -874,6 +1241,8 @@ final class EditorViewModel {
             let generator = AVAssetImageGenerator(asset: asset)
             generator.appliesPreferredTrackTransform = true
             generator.maximumSize = CGSize(width: 160, height: 160)
+            generator.requestedTimeToleranceBefore = CMTime(seconds: 0.12, preferredTimescale: 600)
+            generator.requestedTimeToleranceAfter = CMTime(seconds: 0.12, preferredTimescale: 600)
 
             let duration = try await asset.load(.duration)
             let durationSeconds = max(CMTimeGetSeconds(duration), 0.1)
@@ -883,8 +1252,12 @@ final class EditorViewModel {
                 let progress = frameCount == 1
                     ? 0
                     : Double(index) / Double(frameCount - 1)
+                let frameSeconds = min(
+                    durationSeconds * progress,
+                    max(0, durationSeconds - 0.001)
+                )
                 let time = CMTime(
-                    seconds: durationSeconds * progress,
+                    seconds: frameSeconds,
                     preferredTimescale: 600
                 )
                 let cgImage = try generator.copyCGImage(at: time, actualTime: nil)
@@ -894,9 +1267,52 @@ final class EditorViewModel {
     }
 }
 
+private struct RestorableEditorSession: Codable {
+    var mediaKind: EditableMediaKind
+    var settings: EditorSettings
+    var metadataEntries: [MetadataEntry]
+    var originalMetadataEntries: [MetadataEntry]?
+    var selectedImageFilename: String?
+    var originalImageFilename: String?
+    var videoFilename: String?
+    var livePhotoVideoFilename: String?
+    var selectedVideoDuration: Double?
+    var videoFramePosition: Double
+    var isLivePhoto: Bool
+    var livePhotoKeyFramePosition: Double
+
+    init(
+        mediaKind: EditableMediaKind,
+        settings: EditorSettings,
+        metadataEntries: [MetadataEntry],
+        originalMetadataEntries: [MetadataEntry],
+        selectedVideoDuration: Double?,
+        videoFramePosition: Double,
+        isLivePhoto: Bool,
+        livePhotoKeyFramePosition: Double
+    ) {
+        self.mediaKind = mediaKind
+        self.settings = settings
+        self.metadataEntries = metadataEntries
+        self.originalMetadataEntries = originalMetadataEntries
+        self.selectedVideoDuration = selectedVideoDuration
+        self.videoFramePosition = videoFramePosition
+        self.isLivePhoto = isLivePhoto
+        self.livePhotoKeyFramePosition = livePhotoKeyFramePosition
+    }
+}
+
+private enum RestorableSessionFilenames {
+    static let selectedImage = "selected-image.jpg"
+    static let originalImage = "original-image.dat"
+    static let video = "selected-video.mov"
+    static let livePhotoVideo = "live-photo-video.mov"
+}
+
 private enum StorageKeys {
     static let preferences = "SquareFit.AppPreferences"
     static let batchPresets = "SquareFit.BatchPresets"
+    static let restorableSession = "SquareFit.RestorableEditorSession"
 }
 
 enum ImageMetadataReader {

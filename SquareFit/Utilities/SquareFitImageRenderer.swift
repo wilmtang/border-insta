@@ -7,6 +7,11 @@ import AVFoundation
 import ImageIO
 
 struct SquareFitImageRenderer {
+    private static let sharedCIContext = CIContext(
+        options: [
+            .workingColorSpace: CGColorSpace(name: CGColorSpace.extendedSRGB) ?? CGColorSpaceCreateDeviceRGB()
+        ]
+    )
 
     /// Renders the final export image with the selected background at high resolution.
     static func render(image: UIImage, settings: EditorSettings) -> UIImage {
@@ -34,6 +39,7 @@ struct SquareFitImageRenderer {
                 image: image,
                 backgroundType: settings.backgroundType,
                 gradientPreset: settings.selectedGradient,
+                customColorHex: settings.customBackgroundHex,
                 in: rect,
                 context: ctx
             )
@@ -50,8 +56,12 @@ struct SquareFitImageRenderer {
     }
 
     private static func renderOriginalFrame(image: UIImage, settings: EditorSettings) -> UIImage {
+        let drawImage = rotatedImage(
+            adjustedImage(image, hdrBoost: settings.hdrBoost),
+            degrees: settings.rotationDegrees
+        )
         let exportSize = settings.exportQuality.exportSize(
-            for: image,
+            for: drawImage,
             aspectRatio: settings.aspectRatio,
             outputMode: settings.outputMode
         )
@@ -61,7 +71,6 @@ struct SquareFitImageRenderer {
         format.preferredRange = .extended
 
         let renderer = UIGraphicsImageRenderer(size: exportSize, format: format)
-        let drawImage = adjustedImage(image, hdrBoost: settings.hdrBoost)
 
         return renderer.image { _ in
             drawImage.draw(in: CGRect(origin: .zero, size: exportSize))
@@ -96,6 +105,7 @@ struct SquareFitImageRenderer {
         image: UIImage?,
         backgroundType: BackgroundType,
         gradientPreset: GradientPreset,
+        customColorHex: String,
         in rect: CGRect,
         context: CGContext
     ) {
@@ -118,6 +128,10 @@ struct SquareFitImageRenderer {
 
         case .gradient:
             drawGradientBackground(preset: gradientPreset, in: rect, context: context)
+
+        case .custom:
+            context.setFillColor(UIColor(hex: customColorHex).cgColor)
+            context.fill(rect)
         }
     }
 
@@ -269,8 +283,7 @@ struct SquareFitImageRenderer {
         filter.radius = 50
 
         guard let outputImage = filter.outputImage else { return }
-        let ciContext = CIContext()
-        guard let cgImage = ciContext.createCGImage(outputImage, from: ciImage.extent) else { return }
+        guard let cgImage = Self.sharedCIContext.createCGImage(outputImage, from: ciImage.extent) else { return }
 
         let blurredImage = UIImage(cgImage: cgImage)
         let scaleToFill = max(rect.width / blurredImage.size.width,
@@ -330,14 +343,39 @@ struct SquareFitImageRenderer {
             "CIExposureAdjust",
             parameters: [kCIInputEVKey: hdrBoost]
         )
-        let colorSpace = CGColorSpace(name: CGColorSpace.extendedSRGB) ?? CGColorSpaceCreateDeviceRGB()
-        let context = CIContext(options: [.workingColorSpace: colorSpace])
-
-        guard let cgImage = context.createCGImage(adjusted, from: adjusted.extent) else {
+        guard let cgImage = Self.sharedCIContext.createCGImage(adjusted, from: adjusted.extent) else {
             return image
         }
 
         return UIImage(cgImage: cgImage, scale: image.scale, orientation: image.imageOrientation)
+    }
+
+    private static func rotatedImage(_ image: UIImage, degrees: Double) -> UIImage {
+        let normalized = (Int(degrees.rounded()) % 360 + 360) % 360
+        guard normalized != 0 else { return image }
+
+        let swapsAxes = normalized == 90 || normalized == 270
+        let outputSize = swapsAxes
+            ? CGSize(width: image.size.height, height: image.size.width)
+            : image.size
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        format.opaque = true
+        format.preferredRange = .extended
+
+        return UIGraphicsImageRenderer(size: outputSize, format: format).image { context in
+            let cgContext = context.cgContext
+            cgContext.translateBy(x: outputSize.width / 2, y: outputSize.height / 2)
+            cgContext.rotate(by: CGFloat(Double(normalized) * .pi / 180))
+            image.draw(
+                in: CGRect(
+                    x: -image.size.width / 2,
+                    y: -image.size.height / 2,
+                    width: image.size.width,
+                    height: image.size.height
+                )
+            )
+        }
     }
 }
 
@@ -416,6 +454,7 @@ struct SquareFitVideoRenderer {
             let background = backgroundImage(
                 for: settings.backgroundType,
                 gradientPreset: settings.selectedGradient,
+                customColorHex: settings.customBackgroundHex,
                 sourceImage: sourceImage,
                 previewImage: previewImage,
                 renderRect: renderRect
@@ -443,6 +482,7 @@ struct SquareFitVideoRenderer {
     private static func backgroundImage(
         for backgroundType: BackgroundType,
         gradientPreset: GradientPreset,
+        customColorHex: String,
         sourceImage: CIImage,
         previewImage: UIImage?,
         renderRect: CGRect
@@ -468,6 +508,8 @@ struct SquareFitVideoRenderer {
                 .clampedToExtent()
                 .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 50])
                 .cropped(to: renderRect)
+        case .custom:
+            return CIImage(color: CIColor(color: UIColor(hex: customColorHex))).cropped(to: renderRect)
         }
     }
 

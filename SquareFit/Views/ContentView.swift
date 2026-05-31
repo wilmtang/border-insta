@@ -3,9 +3,12 @@ import PhotosUI
 import MapKit
 
 struct ContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var viewModel = EditorViewModel()
     @State private var isSettingsPresented = false
     @State private var isBatchPresented = false
+    @State private var isMetadataPresented = false
+    @State private var isResetConfirmationPresented = false
 
     var body: some View {
         NavigationStack {
@@ -15,8 +18,14 @@ struct ContentView: View {
                 ScrollView {
                     VStack(spacing: 20) {
                         if viewModel.hasSelectedMedia {
-                            PreviewStage(viewModel: viewModel)
-                            ControlsView(viewModel: viewModel)
+                            PreviewStage(
+                                viewModel: viewModel,
+                                presentMetadataEditor: presentMetadataEditor
+                            )
+                            ControlsView(
+                                viewModel: viewModel,
+                                presentMetadataEditor: presentMetadataEditor
+                            )
                         } else {
                             UploaderView(viewModel: viewModel)
                         }
@@ -28,9 +37,18 @@ struct ContentView: View {
             .navigationTitle("SquareFit")
             .toolbar { editorToolbar }
         }
-        .appTextSize(viewModel.preferences.textSize)
+        .task {
+            await viewModel.restoreRestorableSessionIfNeeded()
+        }
         .onChange(of: viewModel.selectedItem) {
             Task { await viewModel.loadSelectedItem() }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            guard newPhase != .active else { return }
+            viewModel.persistRestorableSession()
+        }
+        .onDisappear {
+            viewModel.persistRestorableSession()
         }
         .sheet(item: $viewModel.exportedBundle) { exportedBundle in
             ShareSheetView(items: exportedBundle.urls)
@@ -45,12 +63,26 @@ struct ContentView: View {
                 BatchCenterView(viewModel: viewModel)
             }
         }
+        .sheet(isPresented: $isMetadataPresented) {
+            NavigationStack {
+                MetadataInfoView(viewModel: viewModel)
+            }
+        }
         .alert("Export Failed", isPresented: exportErrorIsPresented) {
             Button("OK", role: .cancel) {
                 viewModel.exportErrorMessage = nil
             }
         } message: {
             Text(viewModel.exportErrorMessage ?? "Please try again.")
+        }
+        .alert("Reset Current Edit?", isPresented: $isResetConfirmationPresented) {
+            Button("Reset", role: .destructive) {
+                viewModel.reset()
+            }
+
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This restores edits to defaults and keeps the imported photo or video loaded.")
         }
     }
 
@@ -61,7 +93,11 @@ struct ContentView: View {
         if viewModel.hasSelectedMedia {
             ToolbarItem(placement: .topBarLeading) {
                 Button("Reset", role: .destructive) {
-                    viewModel.reset()
+                    if viewModel.hasEditedCurrentMedia {
+                        isResetConfirmationPresented = true
+                    } else {
+                        viewModel.reset()
+                    }
                 }
             }
         }
@@ -112,14 +148,19 @@ struct ContentView: View {
             }
         }
     }
+
+    private func presentMetadataEditor() {
+        guard !viewModel.metadataEntries.isEmpty else { return }
+        isMetadataPresented = true
+    }
 }
 
 // MARK: - Preview Stage
 
 struct PreviewStage: View {
     var viewModel: EditorViewModel
+    let presentMetadataEditor: () -> Void
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var isMetadataPresented = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -136,7 +177,7 @@ struct PreviewStage: View {
 
                 if viewModel.preferences.showInfoButton && !viewModel.metadataEntries.isEmpty {
                     Button {
-                        isMetadataPresented = true
+                        presentMetadataEditor()
                     } label: {
                         Image(systemName: "info.circle.fill")
                             .font(.title3)
@@ -153,11 +194,6 @@ struct PreviewStage: View {
         .frame(height: stageHeight)
         .frame(maxWidth: .infinity)
         .glassPanel()
-        .sheet(isPresented: $isMetadataPresented) {
-            NavigationStack {
-                MetadataInfoView(viewModel: viewModel)
-            }
-        }
     }
 
     private var stageHeight: CGFloat {
@@ -196,21 +232,6 @@ struct SettingsView: View {
                 Section("Editor") {
                     Toggle("Show grid overlay", isOn: $viewModel.preferences.showGridOverlay)
                     Toggle("Show metadata info button", isOn: $viewModel.preferences.showInfoButton)
-                    Toggle("Live Photo key frame selector", isOn: $viewModel.preferences.enableLivePhotoKeyFramePicker)
-                }
-            }
-
-            if matches("font text size accessibility dynamic type") {
-                Section("Accessibility") {
-                    Picker("Text size", selection: $viewModel.preferences.textSize) {
-                        ForEach(AppTextSize.allCases) { textSize in
-                            Text(textSize.label).tag(textSize)
-                        }
-                    }
-
-                    Text("System follows the device setting. Larger options are available for this app only.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -335,6 +356,7 @@ struct BatchCenterView: View {
 
             Section("Save Current Settings") {
                 TextField("Preset name", text: $newPresetName)
+                    .appTextFieldChrome()
 
                 Button {
                     viewModel.saveCurrentPreset(named: newPresetName)
@@ -360,6 +382,7 @@ struct BatchCenterView: View {
                                     set: { viewModel.renamePreset(id: preset.id, name: $0) }
                                 )
                             )
+                            .appTextFieldChrome()
 
                             PresetSummaryView(settings: preset.settings)
 
@@ -426,18 +449,17 @@ struct MetadataInfoView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 16) {
                 AppSearchBar(text: $searchText, prompt: "Search EXIF fields")
 
-            if viewModel.metadataEntries.isEmpty {
-                ContentUnavailableView(
-                    "No EXIF Data",
-                    systemImage: "info.circle",
-                    description: Text("This media item does not include readable metadata.")
-                )
-            } else {
-                    if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                        "location gps map coordinates".localizedCaseInsensitiveContains(searchText) {
+                if viewModel.metadataEntries.isEmpty {
+                    ContentUnavailableView(
+                        "No EXIF Data",
+                        systemImage: "info.circle",
+                        description: Text("This media item does not include readable metadata.")
+                    )
+                } else {
+                    if shouldShowLocationEditor {
                         MetadataLocationEditor(viewModel: viewModel)
                     }
 
@@ -453,7 +475,7 @@ struct MetadataInfoView: View {
                         if !privacyEntries.isEmpty {
                             MetadataSectionHeader(
                                 title: "Privacy Highlights",
-                                subtitle: "Location, time, camera, lens, software, and ownership fields are shown first."
+                                subtitle: "Fields that can reveal where, when, how, or by whom this media was captured."
                             )
 
                             ForEach(privacyEntries) { entry in
@@ -466,7 +488,7 @@ struct MetadataInfoView: View {
                         if !otherEntries.isEmpty {
                             MetadataSectionHeader(
                                 title: "All Other Fields",
-                                subtitle: "Less common EXIF, TIFF, color, and format fields."
+                                subtitle: "Less common EXIF, TIFF, color, and format fields. Remove fields you do not recognize or do not need in the export."
                             )
 
                             ForEach(otherEntries) { entry in
@@ -485,6 +507,7 @@ struct MetadataInfoView: View {
             }
             .padding(16)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("EXIF Data")
         .navigationBarTitleDisplayMode(.inline)
@@ -506,6 +529,21 @@ struct MetadataInfoView: View {
 
     private var filteredEntries: [MetadataEntry] {
         viewModel.metadataEntries.filter { $0.matches(searchText) }
+    }
+
+    private var shouldShowLocationEditor: Bool {
+        if viewModel.metadataLocationCoordinate != nil {
+            return searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                locationSearchTermsMatch
+        }
+
+        return locationSearchTermsMatch
+    }
+
+    private var locationSearchTermsMatch: Bool {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return false }
+        return "location gps map coordinates latitude longitude".localizedCaseInsensitiveContains(query)
     }
 
     private var privacyEntries: [MetadataEntry] {
@@ -534,15 +572,16 @@ private struct MetadataSectionHeader: View {
     let subtitle: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.headline)
 
             Text(subtitle)
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
-        .padding(.top, 4)
+        .padding(.top, 8)
+        .padding(.horizontal, 2)
     }
 }
 
@@ -550,7 +589,7 @@ private struct MetadataEntryCard: View {
     @Binding var entry: MetadataEntry
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(entry.label)
@@ -561,7 +600,7 @@ private struct MetadataEntryCard: View {
                         MetadataChip(title: entry.group.label, tint: .blue)
 
                         if entry.isPrivacySensitive {
-                            MetadataChip(title: "Private", tint: .orange)
+                            MetadataChip(title: "Can identify you", tint: .orange)
                         }
                     }
                 }
@@ -583,10 +622,14 @@ private struct MetadataEntryCard: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             if let description = entry.fieldDescription {
                 Text(description)
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
 
@@ -604,24 +647,33 @@ private struct MetadataEntryCard: View {
             }
 
             TextField("Value", text: $entry.value, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
                 .disabled(entry.isRemoved)
+                .appTextFieldChrome()
 
-            HStack {
-                Button(entry.isRemoved ? "Restore Field" : "Remove Field") {
+            Divider()
+
+            Button {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                     entry.isRemoved.toggle()
                 }
-                .font(.caption)
-                .foregroundStyle(entry.isRemoved ? .blue : .red)
-
-                Spacer()
+            } label: {
+                Label(
+                    entry.isRemoved ? "Restore Field" : "Remove Field",
+                    systemImage: entry.isRemoved ? "arrow.uturn.backward" : "trash"
+                )
+                .font(.subheadline)
+                .fontWeight(.semibold)
+                .frame(maxWidth: .infinity)
             }
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
+            .tint(entry.isRemoved ? .blue : .red)
         }
-        .padding(14)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(16)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(.primary.opacity(0.06), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(.primary.opacity(0.07), lineWidth: 1)
         )
     }
 }
@@ -638,6 +690,8 @@ private struct MetadataChip: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(tint.opacity(0.12), in: Capsule())
+            .lineLimit(1)
+            .minimumScaleFactor(0.78)
     }
 }
 
@@ -664,13 +718,19 @@ private struct MetadataLocationEditor: View {
                 Spacer()
 
                 if viewModel.metadataLocationCoordinate != nil {
-                    MetadataChip(title: "Private", tint: .orange)
+                    MetadataChip(title: "Precise location", tint: .orange)
                 }
             }
 
-            Map(position: $cameraPosition) {
-                if let coordinate = viewModel.metadataLocationCoordinate {
-                    Marker("Photo Location", coordinate: coordinate)
+            MapReader { proxy in
+                Map(position: $cameraPosition) {
+                    if let coordinate = viewModel.metadataLocationCoordinate {
+                        Marker("Photo Location", coordinate: coordinate)
+                    }
+                }
+                .onTapGesture(coordinateSpace: .local) { point in
+                    guard let coordinate = proxy.convert(point, from: .local) else { return }
+                    applyLocation(coordinate)
                 }
             }
             .frame(height: 190)
@@ -685,11 +745,11 @@ private struct MetadataLocationEditor: View {
             HStack(spacing: 10) {
                 TextField("Latitude", text: $latitudeText)
                     .keyboardType(.numbersAndPunctuation)
-                    .textFieldStyle(.roundedBorder)
+                    .appTextFieldChrome()
 
                 TextField("Longitude", text: $longitudeText)
                     .keyboardType(.numbersAndPunctuation)
-                    .textFieldStyle(.roundedBorder)
+                    .appTextFieldChrome()
             }
 
             HStack(spacing: 10) {
@@ -726,11 +786,11 @@ private struct MetadataLocationEditor: View {
                 .disabled(viewModel.metadataLocationCoordinate == nil)
             }
         }
-        .padding(14)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(16)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(.primary.opacity(0.06), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(.primary.opacity(0.07), lineWidth: 1)
         )
         .onAppear {
             syncFromMetadata()
@@ -764,7 +824,7 @@ private struct MetadataLocationEditor: View {
             return
         }
 
-        viewModel.setMetadataLocation(latitude: latitude, longitude: longitude)
+        applyLocation(CLLocationCoordinate2D(latitude: latitude, longitude: longitude))
     }
 
     private func findLocation() async {
@@ -777,13 +837,22 @@ private struct MetadataLocationEditor: View {
         do {
             let placemarks = try await CLGeocoder().geocodeAddressString(query)
             guard let coordinate = placemarks.first?.location?.coordinate else { return }
-            viewModel.setMetadataLocation(
-                latitude: coordinate.latitude,
-                longitude: coordinate.longitude
-            )
+            applyLocation(coordinate)
         } catch {
             viewModel.exportErrorMessage = error.localizedDescription
         }
+    }
+
+    private func applyLocation(_ coordinate: CLLocationCoordinate2D) {
+        latitudeText = String(format: "%.6f", coordinate.latitude)
+        longitudeText = String(format: "%.6f", coordinate.longitude)
+        cameraPosition = .region(
+            MKCoordinateRegion(
+                center: coordinate,
+                span: MKCoordinateSpan(latitudeDelta: 0.04, longitudeDelta: 0.04)
+            )
+        )
+        viewModel.setMetadataLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
     }
 }
 
@@ -791,59 +860,27 @@ private struct MetadataLocationEditor: View {
 
 struct AnimatedMeshBackground: View {
     @Environment(\.colorScheme) var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var animate = false
 
     var body: some View {
-        ZStack {
-            (colorScheme == .dark
-                ? Color.black
-                : Color(uiColor: .systemGray6))
-                .ignoresSafeArea()
-
-            Circle()
-                .fill(colorScheme == .dark
-                    ? Color.purple.opacity(0.35)
-                    : Color.pink.opacity(0.25))
-                .frame(width: 350, height: 350)
-                .blur(radius: 100)
-                .offset(
-                    x: animate ? 120 : -80,
-                    y: animate ? -150 : 80
+        Color(uiColor: colorScheme == .dark ? .black : .systemGroupedBackground)
+            .overlay(
+                LinearGradient(
+                    colors: colorScheme == .dark
+                        ? [
+                            Color(uiColor: .systemGray6).opacity(0.20),
+                            Color.blue.opacity(0.08),
+                            Color(uiColor: .black)
+                        ]
+                        : [
+                            Color.white.opacity(0.82),
+                            Color.blue.opacity(0.07),
+                            Color(uiColor: .systemGroupedBackground)
+                        ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
                 )
-
-            Circle()
-                .fill(colorScheme == .dark
-                    ? Color.blue.opacity(0.35)
-                    : Color.mint.opacity(0.25))
-                .frame(width: 400, height: 400)
-                .blur(radius: 100)
-                .offset(
-                    x: animate ? -100 : 150,
-                    y: animate ? 200 : -50
-                )
-
-            Circle()
-                .fill(colorScheme == .dark
-                    ? Color.indigo.opacity(0.25)
-                    : Color.orange.opacity(0.15))
-                .frame(width: 300, height: 300)
-                .blur(radius: 100)
-                .offset(
-                    x: animate ? 50 : -120,
-                    y: animate ? 100 : 200
-                )
-        }
-        .ignoresSafeArea()
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(
-                .easeInOut(duration: 10)
-                .repeatForever(autoreverses: true)
-            ) {
-                animate = true
-            }
-        }
+            )
+            .ignoresSafeArea()
     }
 }
 
@@ -873,6 +910,7 @@ struct AppSearchBar: View {
             TextField(prompt, text: $text)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .submitLabel(.search)
 
             if !text.isEmpty {
                 Button {
@@ -887,23 +925,44 @@ struct AppSearchBar: View {
         }
         .font(.body)
         .padding(.horizontal, 14)
-        .frame(height: 44)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.vertical, 10)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(.primary.opacity(0.06), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(.primary.opacity(0.07), lineWidth: 1)
         )
     }
 }
 
-private extension View {
-    @ViewBuilder
-    func appTextSize(_ textSize: AppTextSize) -> some View {
-        if let dynamicTypeSize = textSize.dynamicTypeSize {
-            self.dynamicTypeSize(dynamicTypeSize)
-        } else {
-            self
-        }
+private struct AppTextFieldChrome: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        content
+            .font(.body)
+            .foregroundStyle(isEnabled ? Color.primary : Color.secondary)
+            .tint(.accentColor)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                textFieldBackground.opacity(isEnabled ? 1 : 0.55),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(.primary.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 1)
+            )
+    }
+
+    private var textFieldBackground: Color {
+        Color(uiColor: colorScheme == .dark ? .tertiarySystemGroupedBackground : .secondarySystemGroupedBackground)
+    }
+}
+
+extension View {
+    func appTextFieldChrome() -> some View {
+        modifier(AppTextFieldChrome())
     }
 }
 
