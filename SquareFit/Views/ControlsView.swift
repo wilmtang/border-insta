@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ControlsView: View {
     @Bindable var viewModel: EditorViewModel
@@ -8,6 +9,7 @@ struct ControlsView: View {
     @State private var selectedBorderPanel: BorderEditPanel = .output
     @State private var resetTarget: EditControlResetTarget?
     @State private var isCustomColorPickerPresented = false
+    @State private var customColorPickerDetent: PresentationDetent = .medium
 
     var body: some View {
         VStack(spacing: 16) {
@@ -43,30 +45,17 @@ struct ControlsView: View {
             Text("Only this edit group will change.")
         }
         .sheet(isPresented: $isCustomColorPickerPresented) {
-            NavigationStack {
-                Form {
-                    ColorPicker(
-                        "Background Color",
-                        selection: Binding {
-                            viewModel.customBackgroundColor
-                        } set: { color in
-                            viewModel.customBackgroundColor = color
-                            viewModel.backgroundType = .custom
-                        },
-                        supportsOpacity: false
-                    )
+            SystemColorPicker(
+                title: "Background Color",
+                color: Binding {
+                    viewModel.customBackgroundColor
+                } set: { color in
+                    viewModel.customBackgroundColor = color
+                    viewModel.backgroundType = .custom
                 }
-                .navigationTitle("Background Color")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Done") {
-                            isCustomColorPickerPresented = false
-                        }
-                    }
-                }
-            }
-            .presentationDetents([.height(220), .medium])
+            )
+            .presentationDetents([.medium, .large], selection: $customColorPickerDetent)
+            .presentationDragIndicator(.visible)
         }
         .onChange(of: viewModel.outputMode) {
             guard availableBorderPanels.contains(selectedBorderPanel) else {
@@ -273,6 +262,7 @@ struct ControlsView: View {
                         withAnimation(.spring(response: 0.3)) {
                             viewModel.backgroundType = .custom
                         }
+                        customColorPickerDetent = .medium
                         isCustomColorPickerPresented = true
                     }
                 }
@@ -850,6 +840,51 @@ private struct CustomBackgroundColorPicker: View {
         .contentShape(Rectangle())
         .accessibilityLabel("Custom background color")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct SystemColorPicker: UIViewControllerRepresentable {
+    let title: String
+    @Binding var color: Color
+
+    func makeUIViewController(context: Context) -> UIColorPickerViewController {
+        let picker = UIColorPickerViewController()
+        picker.title = title
+        picker.supportsAlpha = false
+        picker.selectedColor = UIColor(color)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIColorPickerViewController, context: Context) {
+        picker.title = title
+        picker.supportsAlpha = false
+        picker.delegate = context.coordinator
+
+        let selectedColor = UIColor(color)
+        if picker.selectedColor.hexString != selectedColor.hexString {
+            picker.selectedColor = selectedColor
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(color: $color)
+    }
+
+    final class Coordinator: NSObject, UIColorPickerViewControllerDelegate {
+        @Binding private var color: Color
+
+        init(color: Binding<Color>) {
+            _color = color
+        }
+
+        func colorPickerViewControllerDidSelectColor(_ viewController: UIColorPickerViewController) {
+            color = Color(uiColor: viewController.selectedColor)
+        }
+
+        func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
+            color = Color(uiColor: viewController.selectedColor)
+        }
     }
 }
 
