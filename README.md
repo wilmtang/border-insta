@@ -2,6 +2,18 @@
 
 SquareFit is a native iOS app for turning photos and common iPhone video formats into social-ready framed media, clean exports, or metadata-only copies. It uses SwiftUI, PhotosUI, UIKit sharing, AVFoundation, MapKit, and Core Image rendering with no web runtime.
 
+## Showcase
+
+<p align="center">
+  <img src="docs/assets/squarefit-demo.gif" alt="SquareFit demo showing the editor, border controls, and metadata privacy tools" width="260">
+</p>
+
+<p align="center">
+  <img src="docs/assets/squarefit-editor-media.jpg" alt="SquareFit editor with a framed photo and media quality controls" width="220">
+  <img src="docs/assets/squarefit-border-controls.jpg" alt="SquareFit border controls for mode, background, fit, and ratio" width="220">
+  <img src="docs/assets/squarefit-metadata-privacy.jpg" alt="SquareFit metadata editor highlighting precise photo location privacy controls" width="220">
+</p>
+
 ## Features
 
 - Pick photos, Live Photos, and videos from the user's photo library with `PhotosPicker`.
