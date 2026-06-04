@@ -948,19 +948,6 @@ private struct MetadataLocationEditor: View {
 
             HStack(spacing: 10) {
                 Button {
-                    Task { await findLocation() }
-                } label: {
-                    if isSearching {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                    } else {
-                        CenteredButtonLabel("Find", systemImage: "magnifyingglass")
-                    }
-                }
-                .buttonStyle(.bordered)
-                .disabled(isSearching)
-
-                Button {
                     applyManualLocation()
                 } label: {
                     CenteredButtonLabel("Apply", systemImage: "checkmark")
