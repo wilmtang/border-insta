@@ -409,12 +409,14 @@ final class EditorViewModel {
 
         if let selectedVideoURL {
             let previewImage = selectedVideoThumbnail
+            let keptMetadataGroups = preferences.keptMetadataGroups
 
             return try await SquareFitVideoRenderer.renderVideoFile(
                 videoURL: selectedVideoURL,
                 previewImage: previewImage,
                 settings: settings,
-                metadataEntries: metadataEntries
+                metadataEntries: metadataEntries,
+                keptMetadataGroups: keptMetadataGroups
             )
         }
 
@@ -431,6 +433,7 @@ final class EditorViewModel {
 
         let settings = selectedBatchPreset?.settings ?? currentSettings
         let items = batchItems
+        let keptMetadataGroups = preferences.keptMetadataGroups
         var outputURLs: [URL] = []
 
         for (index, item) in items.enumerated() {
@@ -445,7 +448,8 @@ final class EditorViewModel {
                         videoURL: pickedMovie.url,
                         previewImage: thumbnail,
                         settings: settings,
-                        metadataEntries: metadataEntries
+                        metadataEntries: metadataEntries,
+                        keptMetadataGroups: keptMetadataGroups
                     )
                     outputURLs.append(url)
                     continue
@@ -457,8 +461,6 @@ final class EditorViewModel {
                 }
 
                 let metadataEntries = ImageMetadataReader.entries(from: data)
-                let keptMetadataGroups = preferences.keptMetadataGroups
-
                 let url = try await Task.detached(priority: .userInitiated) {
                     try SquareFitImageRenderer.renderJPEGFile(
                         image: image,

@@ -385,7 +385,8 @@ struct SquareFitVideoRenderer {
         videoURL: URL,
         previewImage: UIImage?,
         settings: EditorSettings,
-        metadataEntries: [MetadataEntry] = []
+        metadataEntries: [MetadataEntry] = [],
+        keptMetadataGroups: Set<MetadataKeepGroup> = []
     ) async throws -> URL {
         let asset = AVAsset(url: videoURL)
         guard let videoTrack = try await asset.loadTracks(withMediaType: .video).first else {
@@ -424,7 +425,10 @@ struct SquareFitVideoRenderer {
 
         exportSession.videoComposition = videoComposition
         exportSession.shouldOptimizeForNetworkUse = true
-        exportSession.metadata = writableMetadata(from: metadataEntries)
+        exportSession.metadata = writableMetadata(
+            from: metadataEntries,
+            keeping: keptMetadataGroups
+        )
 
         try await exportSession.export(to: outputURL, as: needsComposition ? .mp4 : .mov)
 
@@ -647,9 +651,15 @@ struct SquareFitVideoRenderer {
         )
     }
 
-    private static func writableMetadata(from entries: [MetadataEntry]) -> [AVMetadataItem] {
-        entries.compactMap { entry in
+    private static func writableMetadata(
+        from entries: [MetadataEntry],
+        keeping keptGroups: Set<MetadataKeepGroup>
+    ) -> [AVMetadataItem] {
+        guard !keptGroups.isEmpty else { return [] }
+
+        return entries.compactMap { entry -> AVMetadataItem? in
             guard !entry.isRemoved,
+                  keptGroups.contains(entry.group),
                   let identifier = entry.metadataIdentifier else {
                 return nil
             }
