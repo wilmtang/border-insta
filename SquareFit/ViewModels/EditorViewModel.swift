@@ -529,6 +529,7 @@ final class EditorViewModel {
 
         videoFrameRefreshGeneration += 1
         let generation = videoFrameRefreshGeneration
+        let refreshURL = selectedVideoURL
         isLoadingVideoFrame = true
         defer {
             if generation == videoFrameRefreshGeneration {
@@ -541,11 +542,13 @@ final class EditorViewModel {
                 from: selectedVideoURL,
                 at: videoFramePosition
             )
-            guard generation == videoFrameRefreshGeneration else { return }
+            guard generation == videoFrameRefreshGeneration,
+                  self.selectedVideoURL == refreshURL else { return }
             selectedVideoThumbnail = frame
             generateBlurPreview(from: frame)
         } catch {
-            guard generation == videoFrameRefreshGeneration else { return }
+            guard generation == videoFrameRefreshGeneration,
+                  self.selectedVideoURL == refreshURL else { return }
             exportErrorMessage = error.localizedDescription
         }
     }
@@ -598,6 +601,7 @@ final class EditorViewModel {
     }
 
     private func resetVideoFrameState() {
+        invalidateVideoFrameRefreshes()
         selectedVideoDuration = nil
         videoFramePosition = 0.05
         isLoadingVideoFrame = false
@@ -684,17 +688,20 @@ final class EditorViewModel {
 
         livePhotoFrameRefreshGeneration += 1
         let generation = livePhotoFrameRefreshGeneration
+        let refreshURL = livePhotoVideoURL
 
         do {
             let frame = try await Self.videoThumbnail(
                 from: livePhotoVideoURL,
                 at: livePhotoKeyFramePosition
             )
-            guard generation == livePhotoFrameRefreshGeneration else { return }
+            guard generation == livePhotoFrameRefreshGeneration,
+                  self.livePhotoVideoURL == refreshURL else { return }
             selectedImage = frame
             generateBlurPreview(from: frame)
         } catch {
-            guard generation == livePhotoFrameRefreshGeneration else { return }
+            guard generation == livePhotoFrameRefreshGeneration,
+                  self.livePhotoVideoURL == refreshURL else { return }
             exportErrorMessage = error.localizedDescription
         }
     }
@@ -731,6 +738,7 @@ final class EditorViewModel {
     }
 
     private func resetLivePhotoState(keepingImage: Bool = false) {
+        invalidateLivePhotoFrameRefreshes()
         isLivePhoto = false
         livePhotoVideoURL = nil
         livePhotoDuration = nil
@@ -951,6 +959,7 @@ final class EditorViewModel {
 
     func clearSelectedMedia() {
         mediaLoadGeneration += 1
+        invalidateFrameRefreshes()
         selectedItem = nil
         batchItems = []
         selectedMediaKind = nil
@@ -979,6 +988,19 @@ final class EditorViewModel {
         guard isCurrentMediaLoad(generation) else {
             throw CancellationError()
         }
+    }
+
+    private func invalidateFrameRefreshes() {
+        invalidateVideoFrameRefreshes()
+        invalidateLivePhotoFrameRefreshes()
+    }
+
+    private func invalidateVideoFrameRefreshes() {
+        videoFrameRefreshGeneration += 1
+    }
+
+    private func invalidateLivePhotoFrameRefreshes() {
+        livePhotoFrameRefreshGeneration += 1
     }
 
     private func resetEditorSettings() {
