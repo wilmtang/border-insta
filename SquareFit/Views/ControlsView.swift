@@ -481,7 +481,7 @@ struct ControlsView: View {
         case .rotate:
             return abs(viewModel.rotationDegrees) >= 0.01
         case .frame:
-            return false
+            return viewModel.hasFrameSelectionEdits
         }
     }
 
