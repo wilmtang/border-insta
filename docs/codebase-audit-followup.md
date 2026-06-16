@@ -102,6 +102,12 @@ _(appended per fix; newest last)_
 - **B07** — both `Color(hex:)` and `UIColor(hex:)` 8-char branches now parse
   **RRGGBBAA** (alpha last) instead of ARGB, consistent with each other and with
   `UIColor.hexString`'s RR-GG-BB ordering.
+- **B08** — added `SquareFitTests/` with XCTest sources (metadata
+  classification, export-size math, metadata-entry properties, hex round-trips,
+  `EditorSettings` Codable defaulting) plus `SquareFitTests/README.md`. The test
+  bundle target still needs to be created in Xcode (couldn't be generated or
+  validated headless); renderer internals remain private and need a small
+  visibility change for deeper coverage.
 
 ## Notes
 
