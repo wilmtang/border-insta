@@ -75,6 +75,13 @@ the right shape. No regressions in the changed code.
 
 _(appended per fix; newest last)_
 
+- **B01** — `SquareFitVideoRenderer.renderVideoFile` now exports a
+  `mediaTracksOnlyComposition` (video + audio, preferred transform preserved) on
+  the passthrough path, dropping metadata/text/chapter tracks without
+  re-encoding. Movie-level metadata is still set via `exportSession.metadata`.
+  Needs an on-device check that a real captured video no longer leaks location
+  after an Original-Frame export.
+
 ## Notes
 
 - No security-sensitive or malicious patterns found. No force-unwraps on

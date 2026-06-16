@@ -447,12 +447,22 @@ struct SquareFitVideoRenderer {
             )
             : nil
 
+        // For the passthrough path, export a composition that contains only the
+        // video and audio tracks. This strips any timed-metadata / text / chapter
+        // tracks (which can carry location on some captures) without re-encoding,
+        // closing a privacy gap that setting movie-level metadata alone leaves
+        // open (audit B01). The composition branch re-renders frames, so its
+        // output already never carries the source's metadata tracks.
+        let exportAsset: AVAsset = needsComposition
+            ? asset
+            : ((try? await mediaTracksOnlyComposition(from: asset)) ?? asset)
+
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("SquareFit-Video-\(UUID().uuidString)")
             .appendingPathExtension(needsComposition ? "mp4" : "mov")
 
         guard let exportSession = AVAssetExportSession(
-            asset: asset,
+            asset: exportAsset,
             presetName: needsComposition
                 ? AVAssetExportPresetHighestQuality
                 : AVAssetExportPresetPassthrough
@@ -689,6 +699,36 @@ struct SquareFitVideoRenderer {
             width: size.width * cosine + size.height * sine,
             height: size.width * sine + size.height * cosine
         )
+    }
+
+    /// Builds a composition containing only the source video and audio tracks.
+    /// Used on the passthrough export path so timed-metadata, text, and chapter
+    /// tracks (which can carry location data) are not copied into the output.
+    private static func mediaTracksOnlyComposition(from asset: AVAsset) async throws -> AVMutableComposition {
+        let composition = AVMutableComposition()
+        let duration = try await asset.load(.duration)
+        let timeRange = CMTimeRange(start: .zero, duration: duration)
+
+        let videoTracks = try await asset.loadTracks(withMediaType: .video)
+        for track in videoTracks {
+            guard let compositionTrack = composition.addMutableTrack(
+                withMediaType: .video,
+                preferredTrackID: kCMPersistentTrackID_Invalid
+            ) else { continue }
+            try compositionTrack.insertTimeRange(timeRange, of: track, at: .zero)
+            compositionTrack.preferredTransform = try await track.load(.preferredTransform)
+        }
+
+        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+        for track in audioTracks {
+            guard let compositionTrack = composition.addMutableTrack(
+                withMediaType: .audio,
+                preferredTrackID: kCMPersistentTrackID_Invalid
+            ) else { continue }
+            try compositionTrack.insertTimeRange(timeRange, of: track, at: .zero)
+        }
+
+        return composition
     }
 
     private static func orientedSize(of track: AVAssetTrack) async throws -> CGSize {
