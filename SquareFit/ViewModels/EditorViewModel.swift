@@ -89,6 +89,7 @@ final class EditorViewModel {
 
     var selectedBatchPresetID: UUID?
     private var didAttemptSessionRestore = false
+    private var mediaLoadGeneration = 0
     private var videoFrameRefreshGeneration = 0
     private var livePhotoFrameRefreshGeneration = 0
 
@@ -270,16 +271,28 @@ final class EditorViewModel {
 
     func loadSelectedItem() async {
         guard let item = selectedItem else { return }
-        defer { selectedItem = nil }
+
+        mediaLoadGeneration += 1
+        let generation = mediaLoadGeneration
+        defer {
+            if isCurrentMediaLoad(generation) {
+                selectedItem = nil
+            }
+        }
 
         do {
-            try await load(item: item)
+            try await load(item: item, generation: generation)
+        } catch is CancellationError {
+            return
         } catch {
+            guard isCurrentMediaLoad(generation) else { return }
             exportErrorMessage = error.localizedDescription
         }
     }
 
-    private func load(item: PhotosPickerItem) async throws {
+    private func load(item: PhotosPickerItem, generation: Int) async throws {
+        try ensureCurrentMediaLoad(generation)
+
         exportedBundle = nil
         exportErrorMessage = nil
         Self.clearRestorableSession()
@@ -289,15 +302,25 @@ final class EditorViewModel {
 
         if isVideoItem(item),
            let pickedMovie = try await item.loadTransferable(type: PickedMovie.self) {
+            try ensureCurrentMediaLoad(generation)
+            let thumbnail = try await Self.videoThumbnail(from: pickedMovie.url)
+            try ensureCurrentMediaLoad(generation)
+            let duration = try await Self.videoDuration(from: pickedMovie.url)
+            try ensureCurrentMediaLoad(generation)
+            let videoMetadataEntries = await VideoMetadataReader.entries(from: pickedMovie.url)
+            try ensureCurrentMediaLoad(generation)
+            let previewFrames = (try? await Self.videoThumbnails(from: pickedMovie.url, count: 12)) ?? []
+            try ensureCurrentMediaLoad(generation)
+
             selectedMediaKind = .video
             selectedVideoURL = pickedMovie.url
-            selectedVideoThumbnail = try await Self.videoThumbnail(from: pickedMovie.url)
-            selectedVideoDuration = try await Self.videoDuration(from: pickedMovie.url)
+            selectedVideoThumbnail = thumbnail
+            selectedVideoDuration = duration
             selectedImage = nil
             originalImageData = nil
-            metadataEntries = await VideoMetadataReader.entries(from: pickedMovie.url)
+            metadataEntries = videoMetadataEntries
             originalMetadataEntries = metadataEntries
-            videoPreviewFrames = (try? await Self.videoThumbnails(from: pickedMovie.url, count: 12)) ?? []
+            videoPreviewFrames = previewFrames
             generateBlurPreview(from: selectedVideoThumbnail)
             persistRestorableSession()
             return
@@ -307,6 +330,7 @@ final class EditorViewModel {
               let uiImage = UIImage(data: data) else {
             throw ExportError.mediaLoadingFailed
         }
+        try ensureCurrentMediaLoad(generation)
 
         selectedMediaKind = .image
         selectedImage = uiImage
@@ -319,9 +343,13 @@ final class EditorViewModel {
         generateBlurPreview(from: uiImage)
 
         if let itemIdentifier = item.itemIdentifier {
-            await prepareLivePhotoFrames(assetIdentifier: itemIdentifier)
+            await prepareLivePhotoFrames(
+                assetIdentifier: itemIdentifier,
+                generation: generation
+            )
         }
 
+        try ensureCurrentMediaLoad(generation)
         persistRestorableSession()
     }
 
@@ -671,21 +699,33 @@ final class EditorViewModel {
         }
     }
 
-    private func prepareLivePhotoFrames(assetIdentifier: String) async {
+    private func prepareLivePhotoFrames(assetIdentifier: String, generation: Int) async {
         isLoadingLivePhotoFrames = true
-        defer { isLoadingLivePhotoFrames = false }
+        defer {
+            if isCurrentMediaLoad(generation) {
+                isLoadingLivePhotoFrames = false
+            }
+        }
 
         do {
             guard let videoURL = try await livePhotoVideoURL(for: assetIdentifier) else {
+                guard isCurrentMediaLoad(generation) else { return }
                 resetLivePhotoState(keepingImage: true)
                 return
             }
+            try ensureCurrentMediaLoad(generation)
+
+            let duration = try? await Self.videoDuration(from: videoURL)
+            try ensureCurrentMediaLoad(generation)
+            let frames = try await Self.videoThumbnails(from: videoURL, count: 7)
+            try ensureCurrentMediaLoad(generation)
 
             isLivePhoto = true
             livePhotoVideoURL = videoURL
-            livePhotoDuration = try? await Self.videoDuration(from: videoURL)
-            livePhotoPreviewFrames = try await Self.videoThumbnails(from: videoURL, count: 7)
+            livePhotoDuration = duration
+            livePhotoPreviewFrames = frames
         } catch {
+            guard isCurrentMediaLoad(generation) else { return }
             resetLivePhotoState(keepingImage: true)
         }
     }
@@ -910,6 +950,7 @@ final class EditorViewModel {
     }
 
     func clearSelectedMedia() {
+        mediaLoadGeneration += 1
         selectedItem = nil
         batchItems = []
         selectedMediaKind = nil
@@ -928,6 +969,16 @@ final class EditorViewModel {
         exportErrorMessage = nil
         batchProgressText = nil
         Self.clearRestorableSession()
+    }
+
+    private func isCurrentMediaLoad(_ generation: Int) -> Bool {
+        generation == mediaLoadGeneration && !Task.isCancelled
+    }
+
+    private func ensureCurrentMediaLoad(_ generation: Int) throws {
+        guard isCurrentMediaLoad(generation) else {
+            throw CancellationError()
+        }
     }
 
     private func resetEditorSettings() {
