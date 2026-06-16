@@ -840,6 +840,12 @@ final class EditorViewModel {
             return
         }
 
+        // Participate in the media-load generation scheme so a media pick that
+        // arrives while restore is awaiting cannot be clobbered by stale restore
+        // writes, and vice versa (audit B05).
+        mediaLoadGeneration += 1
+        let generation = mediaLoadGeneration
+
         selectedItem = nil
         batchItems = []
         exportedBundle = nil
@@ -860,24 +866,39 @@ final class EditorViewModel {
                 return
             }
 
+            let restoredOriginalImageData = session.originalImageFilename.flatMap {
+                try? Data(contentsOf: Self.restorableSessionFileURL(named: $0))
+            }
+
+            var restoredLivePhotoURL: URL?
+            var restoredLivePhotoDuration: Double?
+            var restoredLivePhotoFrames: [UIImage] = []
+            if session.isLivePhoto,
+               let livePhotoVideoFilename = session.livePhotoVideoFilename {
+                let livePhotoURL = Self.restorableSessionFileURL(named: livePhotoVideoFilename)
+                if FileManager.default.fileExists(atPath: livePhotoURL.path) {
+                    restoredLivePhotoURL = livePhotoURL
+                    restoredLivePhotoDuration = try? await Self.videoDuration(from: livePhotoURL)
+                    restoredLivePhotoFrames = (try? await Self.videoThumbnails(from: livePhotoURL, count: 7)) ?? []
+                }
+            }
+
+            // A media pick may have started during the awaits above; only apply
+            // restore if this is still the current load (audit B05).
+            guard isCurrentMediaLoad(generation) else { return }
+
             selectedMediaKind = .image
             selectedImage = image
             selectedVideoURL = nil
             selectedVideoThumbnail = nil
             selectedVideoDuration = nil
-            originalImageData = session.originalImageFilename.flatMap {
-                try? Data(contentsOf: Self.restorableSessionFileURL(named: $0))
-            }
+            originalImageData = restoredOriginalImageData
 
-            if session.isLivePhoto,
-               let livePhotoVideoFilename = session.livePhotoVideoFilename {
-                let livePhotoURL = Self.restorableSessionFileURL(named: livePhotoVideoFilename)
-                if FileManager.default.fileExists(atPath: livePhotoURL.path) {
-                    isLivePhoto = true
-                    livePhotoVideoURL = livePhotoURL
-                    livePhotoDuration = try? await Self.videoDuration(from: livePhotoURL)
-                    livePhotoPreviewFrames = (try? await Self.videoThumbnails(from: livePhotoURL, count: 7)) ?? []
-                }
+            if let restoredLivePhotoURL {
+                isLivePhoto = true
+                livePhotoVideoURL = restoredLivePhotoURL
+                livePhotoDuration = restoredLivePhotoDuration
+                livePhotoPreviewFrames = restoredLivePhotoFrames
             } else {
                 resetLivePhotoState(keepingImage: true)
             }
@@ -896,16 +917,25 @@ final class EditorViewModel {
                 return
             }
 
+            let restoredDuration: Double?
+            if let savedDuration = session.selectedVideoDuration {
+                restoredDuration = savedDuration
+            } else {
+                restoredDuration = try? await Self.videoDuration(from: videoURL)
+            }
+            let restoredThumbnail = try? await Self.videoThumbnail(from: videoURL, at: videoFramePosition)
+            let restoredFrames = (try? await Self.videoThumbnails(from: videoURL, count: 12)) ?? []
+
+            // A media pick may have started during the awaits above; only apply
+            // restore if this is still the current load (audit B05).
+            guard isCurrentMediaLoad(generation) else { return }
+
             selectedMediaKind = .video
             selectedImage = nil
             selectedVideoURL = videoURL
-            if let selectedVideoDuration = session.selectedVideoDuration {
-                self.selectedVideoDuration = selectedVideoDuration
-            } else {
-                selectedVideoDuration = try? await Self.videoDuration(from: videoURL)
-            }
-            selectedVideoThumbnail = try? await Self.videoThumbnail(from: videoURL, at: videoFramePosition)
-            videoPreviewFrames = (try? await Self.videoThumbnails(from: videoURL, count: 12)) ?? []
+            selectedVideoDuration = restoredDuration
+            selectedVideoThumbnail = restoredThumbnail
+            videoPreviewFrames = restoredFrames
             resetLivePhotoState(keepingImage: true)
             generateBlurPreview(from: selectedVideoThumbnail)
         }

@@ -93,6 +93,10 @@ _(appended per fix; newest last)_
 - **B04** — `processBatch` now tracks each imported video temp URL and deletes
   them (filtered through `ownedTemporaryURL`) in a `defer` at function end.
   Output files use distinct UUIDs and are retained via `exportedTemporaryURLs`.
+- **B05** — `restoreRestorableSessionIfNeeded` bumps and captures
+  `mediaLoadGeneration`, computes all awaited values into locals, then guards
+  `isCurrentMediaLoad(generation)` before assigning any media state in both the
+  image and video branches.
 
 ## Notes
 
