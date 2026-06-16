@@ -97,6 +97,8 @@ _(appended per fix; newest last)_
   `mediaLoadGeneration`, computes all awaited values into locals, then guards
   `isCurrentMediaLoad(generation)` before assigning any media state in both the
   image and video branches.
+- **B06** — all five `AVAsset(url:)` call sites (4 in `EditorViewModel`, 1 in
+  `SquareFitImageRenderer`) replaced with `AVURLAsset(url:)`.
 
 ## Notes
 

@@ -455,7 +455,7 @@ struct SquareFitVideoRenderer {
         metadataEntries: [MetadataEntry] = [],
         keptMetadataGroups: Set<MetadataKeepGroup> = []
     ) async throws -> URL {
-        let asset = AVAsset(url: videoURL)
+        let asset = AVURLAsset(url: videoURL)
         guard let videoTrack = try await asset.loadTracks(withMediaType: .video).first else {
             throw ExportError.videoLoadingFailed
         }

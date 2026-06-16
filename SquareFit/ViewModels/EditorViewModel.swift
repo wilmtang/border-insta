@@ -1448,7 +1448,7 @@ final class EditorViewModel {
         at progress: Double = 0.05
     ) async throws -> UIImage {
         try await Task.detached(priority: .userInitiated) { () async throws -> UIImage in
-            let asset = AVAsset(url: url)
+            let asset = AVURLAsset(url: url)
             let generator = AVAssetImageGenerator(asset: asset)
             generator.appliesPreferredTrackTransform = true
             generator.requestedTimeToleranceBefore = CMTime(seconds: 0.08, preferredTimescale: 600)
@@ -1472,14 +1472,14 @@ final class EditorViewModel {
     }
 
     private static func videoDuration(from url: URL) async throws -> Double {
-        let asset = AVAsset(url: url)
+        let asset = AVURLAsset(url: url)
         let duration = try await asset.load(.duration)
         return max(CMTimeGetSeconds(duration), 0.1)
     }
 
     private static func videoThumbnails(from url: URL, count: Int) async throws -> [UIImage] {
         try await Task.detached(priority: .userInitiated) { () async throws -> [UIImage] in
-            let asset = AVAsset(url: url)
+            let asset = AVURLAsset(url: url)
             let generator = AVAssetImageGenerator(asset: asset)
             generator.appliesPreferredTrackTransform = true
             generator.maximumSize = CGSize(width: 160, height: 160)
@@ -1654,7 +1654,7 @@ enum ImageMetadataReader {
 
 enum VideoMetadataReader {
     static func entries(from url: URL) async -> [MetadataEntry] {
-        let asset = AVAsset(url: url)
+        let asset = AVURLAsset(url: url)
 
         do {
             let metadata = try await asset.load(.metadata)
