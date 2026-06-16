@@ -72,6 +72,15 @@ From the command line:
 xcodebuild -project SquareFit.xcodeproj -scheme SquareFit -destination 'generic/platform=iOS Simulator' build
 ```
 
+## Release Configuration
+
+The committed project settings are development defaults. Before TestFlight, App Store, or device distribution work, confirm these release-specific values:
+
+- `PRODUCT_BUNDLE_IDENTIFIER` is currently `com.squarefit.app`; replace it with the owned App Store bundle identifier for distribution.
+- `DEVELOPMENT_TEAM` is intentionally not committed. Set the team in Xcode or a local/release `.xcconfig` that matches the distribution account.
+- `TARGETED_DEVICE_FAMILY = 1` makes the target iPhone-only.
+- Supported orientations are portrait-only. Treat landscape or iPad support as an explicit product and layout change, not an accidental signing tweak.
+
 ## Implementation Notes
 
 The app is intentionally native-first:
