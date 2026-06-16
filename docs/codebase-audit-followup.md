@@ -90,6 +90,9 @@ _(appended per fix; newest last)_
   `preferences.keptMetadataGroups`, so a location the user explicitly adds/edits
   is written on export instead of being silently dropped. Removing a location
   still works via `removeMetadataLocation` (entries flagged removed).
+- **B04** — `processBatch` now tracks each imported video temp URL and deletes
+  them (filtered through `ownedTemporaryURL`) in a `defer` at function end.
+  Output files use distinct UUIDs and are retained via `exportedTemporaryURLs`.
 
 ## Notes
 

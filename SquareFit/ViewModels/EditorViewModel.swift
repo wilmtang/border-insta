@@ -470,12 +470,20 @@ final class EditorViewModel {
         var outputURLs: [URL] = []
         var failures: [BatchExportFailure] = []
 
+        // Each picked video is imported into its own temporary copy. Unlike the
+        // single-item load path, these were never cleaned up and accumulated
+        // until the next-launch sweep (audit B04). Track and delete them here.
+        // Output files use distinct UUIDs and are retained separately.
+        var importedSourceURLs: [URL] = []
+        defer { Self.removeTemporaryFiles(Set(importedSourceURLs.compactMap(Self.ownedTemporaryURL))) }
+
         for (index, item) in items.enumerated() {
             batchProgressText = "Processing \(index + 1) of \(items.count)"
 
             do {
                 if isVideoItem(item),
                    let pickedMovie = try await item.loadTransferable(type: PickedMovie.self) {
+                    importedSourceURLs.append(pickedMovie.url)
                     let thumbnail = try? await Self.videoThumbnail(from: pickedMovie.url)
                     let metadataEntries = await VideoMetadataReader.entries(from: pickedMovie.url)
                     let url = try await SquareFitVideoRenderer.renderVideoFile(
