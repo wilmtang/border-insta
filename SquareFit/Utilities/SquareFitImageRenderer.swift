@@ -399,7 +399,9 @@ struct SquareFitVideoRenderer {
             settings: settings
         )
         let colorProperties = try? await colorProperties(of: videoTrack)
-        let needsComposition = settings.outputMode == .framed || abs(settings.hdrBoost) >= 0.01
+        let needsComposition = settings.outputMode == .framed ||
+            abs(settings.hdrBoost) >= 0.01 ||
+            hasRotation(settings.rotationDegrees)
         let videoComposition = needsComposition
             ? makeVideoComposition(
                 asset: asset,
@@ -448,8 +450,9 @@ struct SquareFitVideoRenderer {
 
             if settings.outputMode == .original {
                 let adjusted = adjustedCIImage(sourceImage, hdrBoost: settings.hdrBoost)
+                let rotated = rotatedCIImage(adjusted, degrees: settings.rotationDegrees)
                 request.finish(
-                    with: scaleToFill(adjusted, in: renderRect).cropped(to: renderRect),
+                    with: scaleToFill(rotated, in: renderRect).cropped(to: renderRect),
                     context: nil
                 )
                 return
@@ -576,13 +579,18 @@ struct SquareFitVideoRenderer {
 
     private static func renderSize(for sourceSize: CGSize, settings: EditorSettings) -> CGSize {
         if settings.outputMode == .original {
+            let displaySize = rotatedBoundingSize(
+                for: sourceSize,
+                degrees: settings.rotationDegrees
+            )
+
             switch settings.exportQuality {
             case .instagram:
-                return sourceSize.scaledToFit(maxLongEdge: 1080).roundedToPixels
+                return displaySize.scaledToFit(maxLongEdge: 1080).roundedToPixels
             case .high:
-                return sourceSize.scaledToFit(maxLongEdge: 2160).roundedToPixels
+                return displaySize.scaledToFit(maxLongEdge: 2160).roundedToPixels
             case .original:
-                return sourceSize.roundedToPixels
+                return displaySize.roundedToPixels
             }
         }
 
@@ -635,6 +643,19 @@ struct SquareFitVideoRenderer {
         }
     }
 
+    private static func rotatedBoundingSize(for size: CGSize, degrees: Double) -> CGSize {
+        guard hasRotation(degrees) else { return size }
+
+        let radians = CGFloat(degrees * .pi / 180)
+        let sine = abs(sin(radians))
+        let cosine = abs(cos(radians))
+
+        return CGSize(
+            width: size.width * cosine + size.height * sine,
+            height: size.width * sine + size.height * cosine
+        )
+    }
+
     private static func orientedSize(of track: AVAssetTrack) async throws -> CGSize {
         let naturalSize = try await track.load(.naturalSize)
         let preferredTransform = try await track.load(.preferredTransform)
@@ -649,6 +670,34 @@ struct SquareFitVideoRenderer {
             "CIExposureAdjust",
             parameters: [kCIInputEVKey: hdrBoost]
         )
+    }
+
+    private static func rotatedCIImage(_ image: CIImage, degrees: Double) -> CIImage {
+        guard hasRotation(degrees) else { return image }
+
+        let extent = image.extent
+        let centered = image.transformed(
+            by: CGAffineTransform(
+                translationX: -extent.midX,
+                y: -extent.midY
+            )
+        )
+        let rotated = centered.transformed(
+            by: CGAffineTransform(rotationAngle: CGFloat(degrees * .pi / 180))
+        )
+        let rotatedExtent = rotated.extent
+
+        return rotated.transformed(
+            by: CGAffineTransform(
+                translationX: -rotatedExtent.minX,
+                y: -rotatedExtent.minY
+            )
+        )
+    }
+
+    private static func hasRotation(_ degrees: Double) -> Bool {
+        let normalized = (Int(degrees.rounded()) % 360 + 360) % 360
+        return normalized != 0
     }
 
     private static func writableMetadata(
