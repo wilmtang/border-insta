@@ -6,6 +6,21 @@ import UniformTypeIdentifiers
 import AVFoundation
 import ImageIO
 
+private enum ExportSizeGuard {
+    static let maxPixelCount: CGFloat = 50_000_000
+
+    static func validate(_ size: CGSize) throws {
+        let roundedSize = size.roundedToPixels
+        let pixelCount = roundedSize.width * roundedSize.height
+
+        guard roundedSize.width.isFinite,
+              roundedSize.height.isFinite,
+              pixelCount <= maxPixelCount else {
+            throw ExportError.exportSizeTooLarge(roundedSize)
+        }
+    }
+}
+
 struct SquareFitImageRenderer {
     private static let sharedCIContext = CIContext(
         options: [
@@ -14,9 +29,9 @@ struct SquareFitImageRenderer {
     )
 
     /// Renders the final export image with the selected background at high resolution.
-    static func render(image: UIImage, settings: EditorSettings) -> UIImage {
+    static func render(image: UIImage, settings: EditorSettings) throws -> UIImage {
         if settings.outputMode == .original {
-            return renderOriginalFrame(image: image, settings: settings)
+            return try renderOriginalFrame(image: image, settings: settings)
         }
 
         let exportSize = settings.exportQuality.exportSize(
@@ -24,6 +39,7 @@ struct SquareFitImageRenderer {
             aspectRatio: settings.aspectRatio,
             outputMode: settings.outputMode
         )
+        try ExportSizeGuard.validate(exportSize)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
@@ -55,15 +71,13 @@ struct SquareFitImageRenderer {
         }
     }
 
-    private static func renderOriginalFrame(image: UIImage, settings: EditorSettings) -> UIImage {
+    private static func renderOriginalFrame(image: UIImage, settings: EditorSettings) throws -> UIImage {
+        let exportSize = originalFrameExportSize(for: image, settings: settings)
+        try ExportSizeGuard.validate(exportSize)
+
         let drawImage = rotatedImage(
             adjustedImage(image, hdrBoost: settings.hdrBoost),
             degrees: settings.rotationDegrees
-        )
-        let exportSize = settings.exportQuality.exportSize(
-            for: drawImage,
-            aspectRatio: settings.aspectRatio,
-            outputMode: settings.outputMode
         )
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -83,7 +97,7 @@ struct SquareFitImageRenderer {
         metadataEntries: [MetadataEntry],
         keptMetadataGroups: Set<MetadataKeepGroup>
     ) throws -> URL {
-        let renderedImage = render(image: image, settings: settings)
+        let renderedImage = try render(image: image, settings: settings)
         let data = try jpegData(
             from: renderedImage,
             compressionQuality: settings.exportQuality.jpegCompressionQuality,
@@ -377,6 +391,26 @@ struct SquareFitImageRenderer {
             )
         }
     }
+
+    private static func originalFrameExportSize(
+        for image: UIImage,
+        settings: EditorSettings
+    ) -> CGSize {
+        let sourceSize = image.pixelDimensions
+        let normalizedRotation = (Int(settings.rotationDegrees.rounded()) % 360 + 360) % 360
+        let displaySize = normalizedRotation == 90 || normalizedRotation == 270
+            ? CGSize(width: sourceSize.height, height: sourceSize.width)
+            : sourceSize
+
+        switch settings.exportQuality {
+        case .instagram:
+            return displaySize.scaledToFit(maxLongEdge: 1080).roundedToPixels
+        case .high:
+            return displaySize.scaledToFit(maxLongEdge: 2160).roundedToPixels
+        case .original:
+            return displaySize.roundedToPixels
+        }
+    }
 }
 
 struct SquareFitVideoRenderer {
@@ -398,6 +432,7 @@ struct SquareFitVideoRenderer {
             for: sourceSize,
             settings: settings
         )
+        try ExportSizeGuard.validate(renderSize)
         let colorProperties = try? await colorProperties(of: videoTrack)
         let needsComposition = settings.outputMode == .framed ||
             abs(settings.hdrBoost) >= 0.01 ||
@@ -770,6 +805,7 @@ enum ExportError: LocalizedError {
     case noMediaSelected
     case videoLoadingFailed
     case videoExportFailed
+    case exportSizeTooLarge(CGSize)
 
     var errorDescription: String? {
         switch self {
@@ -785,6 +821,8 @@ enum ExportError: LocalizedError {
             return "The selected video could not be read."
         case .videoExportFailed:
             return "The video could not be exported."
+        case .exportSizeTooLarge(let size):
+            return "The requested export is too large (\(Int(size.width)) x \(Int(size.height)) px). Choose High or Instagram quality, or use a smaller canvas."
         }
     }
 }
