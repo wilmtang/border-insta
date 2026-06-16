@@ -92,6 +92,8 @@ final class EditorViewModel {
     private var mediaLoadGeneration = 0
     private var videoFrameRefreshGeneration = 0
     private var livePhotoFrameRefreshGeneration = 0
+    private var selectedTemporaryMediaURLs: Set<URL> = []
+    private var exportedTemporaryURLs: Set<URL> = []
 
     // MARK: - Export State
 
@@ -255,6 +257,7 @@ final class EditorViewModel {
     // MARK: - Init
 
     init() {
+        Self.cleanupStaleTemporaryFiles()
         preferences = Self.loadCodable(
             AppPreferences.self,
             key: StorageKeys.preferences,
@@ -293,9 +296,10 @@ final class EditorViewModel {
     private func load(item: PhotosPickerItem, generation: Int) async throws {
         try ensureCurrentMediaLoad(generation)
 
-        exportedBundle = nil
         exportErrorMessage = nil
         Self.clearRestorableSession()
+        clearExportedBundle()
+        clearSelectedTemporaryMediaURLs()
         resetLivePhotoState()
         resetVideoFrameState()
         originalMetadataEntries = []
@@ -316,6 +320,7 @@ final class EditorViewModel {
             selectedVideoURL = pickedMovie.url
             selectedVideoThumbnail = thumbnail
             selectedVideoDuration = duration
+            replaceSelectedTemporaryMediaURLs(with: [pickedMovie.url])
             selectedImage = nil
             originalImageData = nil
             metadataEntries = videoMetadataEntries
@@ -414,7 +419,7 @@ final class EditorViewModel {
 
         do {
             let fileURL = try await export(settings: currentSettings)
-            exportedBundle = ExportedAssetBundle(urls: [fileURL])
+            publishExportedURLs([fileURL])
         } catch {
             exportErrorMessage = error.localizedDescription
         }
@@ -521,7 +526,7 @@ final class EditorViewModel {
         )
 
         if !outputURLs.isEmpty {
-            exportedBundle = ExportedAssetBundle(urls: outputURLs)
+            publishExportedURLs(outputURLs)
         } else if !failures.isEmpty {
             exportErrorMessage = "Batch export failed. \(Self.batchFailureSummary(failures))"
         }
@@ -609,7 +614,7 @@ final class EditorViewModel {
                 )
             }.value
 
-            exportedBundle = ExportedAssetBundle(urls: [fileURL])
+            publishExportedURLs([fileURL])
         } catch {
             exportErrorMessage = error.localizedDescription
         }
@@ -746,6 +751,7 @@ final class EditorViewModel {
             livePhotoVideoURL = videoURL
             livePhotoDuration = duration
             livePhotoPreviewFrames = frames
+            replaceSelectedTemporaryMediaURLs(with: [videoURL])
         } catch {
             guard isCurrentMediaLoad(generation) else { return }
             resetLivePhotoState(keepingImage: true)
@@ -989,10 +995,16 @@ final class EditorViewModel {
         resetLivePhotoState()
         resetVideoFrameState()
         resetEditorSettings()
-        exportedBundle = nil
         exportErrorMessage = nil
         batchProgressText = nil
+        clearExportedBundle()
+        clearSelectedTemporaryMediaURLs()
         Self.clearRestorableSession()
+    }
+
+    func clearExportedBundle() {
+        cleanupExportedTemporaryFiles()
+        exportedBundle = nil
     }
 
     private func isCurrentMediaLoad(_ generation: Int) -> Bool {
@@ -1016,6 +1028,28 @@ final class EditorViewModel {
 
     private func invalidateLivePhotoFrameRefreshes() {
         livePhotoFrameRefreshGeneration += 1
+    }
+
+    private func publishExportedURLs(_ urls: [URL]) {
+        cleanupExportedTemporaryFiles()
+        exportedBundle = ExportedAssetBundle(urls: urls)
+        exportedTemporaryURLs = Set(urls.compactMap(Self.ownedTemporaryURL))
+    }
+
+    private func cleanupExportedTemporaryFiles() {
+        Self.removeTemporaryFiles(exportedTemporaryURLs)
+        exportedTemporaryURLs = []
+    }
+
+    private func replaceSelectedTemporaryMediaURLs(with urls: [URL]) {
+        let ownedURLs = Set(urls.compactMap(Self.ownedTemporaryURL))
+        Self.removeTemporaryFiles(selectedTemporaryMediaURLs.subtracting(ownedURLs))
+        selectedTemporaryMediaURLs = ownedURLs
+    }
+
+    private func clearSelectedTemporaryMediaURLs() {
+        Self.removeTemporaryFiles(selectedTemporaryMediaURLs)
+        selectedTemporaryMediaURLs = []
     }
 
     private func resetEditorSettings() {
@@ -1301,6 +1335,50 @@ final class EditorViewModel {
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("SquareFit", isDirectory: true)
             .appendingPathComponent("RestorableSession", isDirectory: true)
+    }
+
+    private static func ownedTemporaryURL(_ url: URL) -> URL? {
+        let standardizedURL = url.standardizedFileURL
+        let temporaryDirectoryPath = FileManager.default.temporaryDirectory.standardizedFileURL.path
+
+        guard standardizedURL.path.hasPrefix(temporaryDirectoryPath),
+              standardizedURL.lastPathComponent.hasPrefix("SquareFit-") else {
+            return nil
+        }
+
+        return standardizedURL
+    }
+
+    private static func removeTemporaryFiles(_ urls: Set<URL>) {
+        for url in urls {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private static func cleanupStaleTemporaryFiles(
+        olderThan maxAge: TimeInterval = 24 * 60 * 60
+    ) {
+        let fileManager = FileManager.default
+        let temporaryDirectory = fileManager.temporaryDirectory
+        let cutoffDate = Date().addingTimeInterval(-maxAge)
+
+        guard let urls = try? fileManager.contentsOfDirectory(
+            at: temporaryDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return
+        }
+
+        for url in urls {
+            guard let ownedURL = ownedTemporaryURL(url),
+                  let modificationDate = try? ownedURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                  modificationDate < cutoffDate else {
+                continue
+            }
+
+            try? fileManager.removeItem(at: ownedURL)
+        }
     }
 
     private static func loadCodable<T: Decodable>(

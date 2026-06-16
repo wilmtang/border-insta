@@ -51,7 +51,10 @@ struct ContentView: View {
         .onDisappear {
             viewModel.persistRestorableSession()
         }
-        .sheet(item: $viewModel.exportedBundle) { exportedBundle in
+        .sheet(
+            item: $viewModel.exportedBundle,
+            onDismiss: { viewModel.clearExportedBundle() }
+        ) { exportedBundle in
             ShareSheetView(items: exportedBundle.urls)
         }
         .sheet(isPresented: $isSettingsPresented) {
