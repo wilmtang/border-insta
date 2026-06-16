@@ -209,7 +209,8 @@ struct SquareFitImageRenderer {
 
         if let metadata = metadataDictionary(
             from: metadataEntries,
-            keeping: keptMetadataGroups
+            keeping: keptMetadataGroups,
+            renderedPixelSize: CGSize(width: cgImage.width, height: cgImage.height)
         ) {
             properties.merge(metadata) { _, new in new }
         }
@@ -225,7 +226,8 @@ struct SquareFitImageRenderer {
 
     private static func metadataDictionary(
         from entries: [MetadataEntry],
-        keeping keptGroups: Set<MetadataKeepGroup>
+        keeping keptGroups: Set<MetadataKeepGroup>,
+        renderedPixelSize: CGSize
     ) -> [String: Any]? {
         guard !keptGroups.isEmpty else { return nil }
 
@@ -233,17 +235,48 @@ struct SquareFitImageRenderer {
 
         for entry in entries where !entry.isRemoved && keptGroups.contains(entry.group) {
             let pathParts = entry.path.split(separator: ".", maxSplits: 1).map(String.init)
+            let value = normalizedMetadataValue(for: entry, renderedPixelSize: renderedPixelSize)
 
             if pathParts.count == 2 {
                 var nested = root[pathParts[0]] as? [String: Any] ?? [:]
-                nested[pathParts[1]] = typedMetadataValue(for: entry)
+                nested[pathParts[1]] = value
                 root[pathParts[0]] = nested
             } else {
-                root[entry.path] = typedMetadataValue(for: entry)
+                root[entry.path] = value
             }
         }
 
         return root.isEmpty ? nil : root
+    }
+
+    /// The exported image is always re-rendered upright at its final pixel size,
+    /// so echoing the source `Orientation` or source pixel dimensions would make
+    /// viewers re-rotate the image (double rotation) or read stale dimensions
+    /// (audit B02). Force orientation to 1 and rewrite pixel-dimension tags from
+    /// the rendered output; everything else uses the normal typed value.
+    private static func normalizedMetadataValue(
+        for entry: MetadataEntry,
+        renderedPixelSize: CGSize
+    ) -> Any {
+        let lowercasedPath = entry.path.lowercased()
+
+        if lowercasedPath.hasSuffix("orientation") {
+            return 1
+        }
+
+        if lowercasedPath.contains("pixelxdimension") ||
+            lowercasedPath.hasSuffix("pixelwidth") ||
+            lowercasedPath.hasSuffix("imagewidth") {
+            return Int(renderedPixelSize.width.rounded())
+        }
+
+        if lowercasedPath.contains("pixelydimension") ||
+            lowercasedPath.hasSuffix("pixelheight") ||
+            lowercasedPath.hasSuffix("imageheight") {
+            return Int(renderedPixelSize.height.rounded())
+        }
+
+        return typedMetadataValue(for: entry)
     }
 
     private static func typedMetadataValue(for entry: MetadataEntry) -> Any {

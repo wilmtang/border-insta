@@ -81,6 +81,11 @@ _(appended per fix; newest last)_
   re-encoding. Movie-level metadata is still set via `exportSession.metadata`.
   Needs an on-device check that a real captured video no longer leaks location
   after an Original-Frame export.
+- **B02** — `metadataDictionary` now receives the rendered pixel size;
+  `normalizedMetadataValue` forces any `*orientation` tag to `1` and rewrites
+  `PixelXDimension`/`PixelWidth`/`ImageWidth` and the height equivalents from the
+  rendered image, so keeping the Dimensions group no longer double-rotates or
+  reports stale dimensions.
 
 ## Notes
 
