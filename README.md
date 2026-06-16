@@ -72,6 +72,12 @@ From the command line:
 xcodebuild -project SquareFit.xcodeproj -scheme SquareFit -destination 'generic/platform=iOS Simulator' build
 ```
 
+Run the launch sanity e2e check:
+
+```sh
+scripts/sanity-e2e.sh
+```
+
 ## Release Configuration
 
 The committed project settings are development defaults. Before TestFlight, App Store, or device distribution work, confirm these release-specific values:
