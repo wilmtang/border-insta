@@ -653,6 +653,12 @@ final class EditorViewModel {
     }
 
     func setMetadataLocation(latitude: Double, longitude: Double) {
+        // Adding a location is an explicit, deliberate action, but export only
+        // writes metadata groups the user opted to keep (default: none). Without
+        // this, a location the user just added would be silently dropped on
+        // export (audit B03). Keep the GPS group so the choice is honored.
+        preferences.keptMetadataGroups.insert(.gps)
+
         let clampedLatitude = min(90, max(-90, latitude))
         let clampedLongitude = min(180, max(-180, longitude))
 

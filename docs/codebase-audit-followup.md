@@ -86,6 +86,10 @@ _(appended per fix; newest last)_
   `PixelXDimension`/`PixelWidth`/`ImageWidth` and the height equivalents from the
   rendered image, so keeping the Dimensions group no longer double-rotates or
   reports stale dimensions.
+- **B03** — `setMetadataLocation` now inserts `.gps` into
+  `preferences.keptMetadataGroups`, so a location the user explicitly adds/edits
+  is written on export instead of being silently dropped. Removing a location
+  still works via `removeMetadataLocation` (entries flagged removed).
 
 ## Notes
 
