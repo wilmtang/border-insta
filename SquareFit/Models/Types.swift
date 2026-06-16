@@ -826,7 +826,8 @@ extension Color {
         case 6:
             (a, r, g, b) = (255, int >> 16, int >> 8 & 0xFF, int & 0xFF)
         case 8:
-            (a, r, g, b) = (int >> 24, int >> 16 & 0xFF, int >> 8 & 0xFF, int & 0xFF)
+            // RRGGBBAA (alpha last), matching `UIColor.hexString` ordering.
+            (r, g, b, a) = (int >> 24, int >> 16 & 0xFF, int >> 8 & 0xFF, int & 0xFF)
         default:
             (a, r, g, b) = (255, 0, 0, 0)
         }
@@ -854,10 +855,11 @@ extension UIColor {
             b = CGFloat((int & 0xF) * 17) / 255
             a = 1
         case 8:
-            a = CGFloat(int >> 24) / 255
-            r = CGFloat(int >> 16 & 0xFF) / 255
-            g = CGFloat(int >> 8 & 0xFF) / 255
-            b = CGFloat(int & 0xFF) / 255
+            // RRGGBBAA (alpha last), matching `hexString` ordering.
+            r = CGFloat(int >> 24) / 255
+            g = CGFloat(int >> 16 & 0xFF) / 255
+            b = CGFloat(int >> 8 & 0xFF) / 255
+            a = CGFloat(int & 0xFF) / 255
         default:
             r = CGFloat(int >> 16 & 0xFF) / 255
             g = CGFloat(int >> 8 & 0xFF) / 255

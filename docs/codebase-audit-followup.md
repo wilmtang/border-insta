@@ -99,6 +99,9 @@ _(appended per fix; newest last)_
   image and video branches.
 - **B06** — all five `AVAsset(url:)` call sites (4 in `EditorViewModel`, 1 in
   `SquareFitImageRenderer`) replaced with `AVURLAsset(url:)`.
+- **B07** — both `Color(hex:)` and `UIColor(hex:)` 8-char branches now parse
+  **RRGGBBAA** (alpha last) instead of ARGB, consistent with each other and with
+  `UIColor.hexString`'s RR-GG-BB ordering.
 
 ## Notes
 
