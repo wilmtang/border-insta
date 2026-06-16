@@ -463,6 +463,7 @@ final class EditorViewModel {
         let items = batchItems
         let keptMetadataGroups = preferences.keptMetadataGroups
         var outputURLs: [URL] = []
+        var failures: [BatchExportFailure] = []
 
         for (index, item) in items.enumerated() {
             batchProgressText = "Processing \(index + 1) of \(items.count)"
@@ -485,6 +486,12 @@ final class EditorViewModel {
 
                 guard let data = try await item.loadTransferable(type: Data.self),
                       let image = UIImage(data: data) else {
+                    failures.append(
+                        BatchExportFailure(
+                            index: index + 1,
+                            reason: "The media could not be loaded."
+                        )
+                    )
                     continue
                 }
 
@@ -499,16 +506,24 @@ final class EditorViewModel {
                 }.value
                 outputURLs.append(url)
             } catch {
-                exportErrorMessage = "Batch item \(index + 1) failed: \(error.localizedDescription)"
+                failures.append(
+                    BatchExportFailure(
+                        index: index + 1,
+                        reason: error.localizedDescription
+                    )
+                )
             }
         }
 
-        batchProgressText = outputURLs.isEmpty
-            ? "No files were exported."
-            : "Finished \(outputURLs.count) file\(outputURLs.count == 1 ? "" : "s")."
+        batchProgressText = Self.batchCompletionText(
+            exportedCount: outputURLs.count,
+            failures: failures
+        )
 
         if !outputURLs.isEmpty {
             exportedBundle = ExportedAssetBundle(urls: outputURLs)
+        } else if !failures.isEmpty {
+            exportErrorMessage = "Batch export failed. \(Self.batchFailureSummary(failures))"
         }
     }
 
@@ -1193,6 +1208,36 @@ final class EditorViewModel {
         return String(format: "%d:%02d.%d", minutes, seconds, tenths)
     }
 
+    private static func batchCompletionText(
+        exportedCount: Int,
+        failures: [BatchExportFailure]
+    ) -> String {
+        let exportedText = "\(exportedCount) file\(exportedCount == 1 ? "" : "s")"
+
+        if failures.isEmpty {
+            return exportedCount == 0
+                ? "No files were exported."
+                : "Finished \(exportedText)."
+        }
+
+        let failedText = "\(failures.count) failed"
+        guard exportedCount > 0 else {
+            return "No files were exported; \(failedText). \(batchFailureSummary(failures))"
+        }
+
+        return "Finished \(exportedText); \(failedText). \(batchFailureSummary(failures))"
+    }
+
+    private static func batchFailureSummary(_ failures: [BatchExportFailure]) -> String {
+        guard let firstFailure = failures.first else { return "" }
+
+        if failures.count == 1 {
+            return "Item \(firstFailure.index): \(firstFailure.reason)"
+        }
+
+        return "First failure, item \(firstFailure.index): \(firstFailure.reason)"
+    }
+
     private func persistPreferences() {
         Self.storeCodable(preferences, key: StorageKeys.preferences)
     }
@@ -1375,6 +1420,11 @@ private struct RestorableEditorSession: Codable {
         self.isLivePhoto = isLivePhoto
         self.livePhotoKeyFramePosition = livePhotoKeyFramePosition
     }
+}
+
+private struct BatchExportFailure {
+    let index: Int
+    let reason: String
 }
 
 private enum RestorableSessionFilenames {
