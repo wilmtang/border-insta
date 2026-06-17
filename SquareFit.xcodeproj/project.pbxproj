@@ -17,7 +17,27 @@
 		AA0000000000000000000008 /* GlassmorphismModifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000008 /* GlassmorphismModifier.swift */; };
 		AA0000000000000000000009 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000009 /* Assets.xcassets */; };
 		AA000000000000000000000A /* Types.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000000000000000000000C /* Types.swift */; };
+		AA000000000000000000000B /* UITestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000000000000000000000D /* UITestSupport.swift */; };
+		AB0000000000000000000001 /* MetadataEntryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000001 /* MetadataEntryTests.swift */; };
+		AB0000000000000000000002 /* HexColorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000002 /* HexColorTests.swift */; };
+		AB0000000000000000000003 /* MetadataClassificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000003 /* MetadataClassificationTests.swift */; };
+		AB0000000000000000000004 /* EditorSettingsCodableTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000004 /* EditorSettingsCodableTests.swift */; };
+		AB0000000000000000000005 /* ExportSizeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000005 /* ExportSizeTests.swift */; };
+		AB0000000000000000000006 /* MediaFixtureFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000006 /* MediaFixtureFactory.swift */; };
+		AB0000000000000000000007 /* ImageRendererMediaTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000007 /* ImageRendererMediaTests.swift */; };
+		AB0000000000000000000008 /* VideoRendererMediaTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000008 /* VideoRendererMediaTests.swift */; };
+		AB0000000000000000000009 /* EditorViewModelMediaTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000009 /* EditorViewModelMediaTests.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		CE0000000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EE0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DD0000000000000000000001;
+			remoteInfo = SquareFit;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		BB0000000000000000000001 /* SquareFitApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SquareFitApp.swift; sourceTree = "<group>"; };
@@ -32,10 +52,29 @@
 		BB000000000000000000000A /* SquareFit.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SquareFit.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB000000000000000000000B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB000000000000000000000C /* Types.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Types.swift; sourceTree = "<group>"; };
+		BB000000000000000000000D /* UITestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestSupport.swift; sourceTree = "<group>"; };
+		BC0000000000000000000001 /* MetadataEntryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataEntryTests.swift; sourceTree = "<group>"; };
+		BC0000000000000000000002 /* HexColorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HexColorTests.swift; sourceTree = "<group>"; };
+		BC0000000000000000000003 /* MetadataClassificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataClassificationTests.swift; sourceTree = "<group>"; };
+		BC0000000000000000000004 /* EditorSettingsCodableTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorSettingsCodableTests.swift; sourceTree = "<group>"; };
+		BC0000000000000000000005 /* ExportSizeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportSizeTests.swift; sourceTree = "<group>"; };
+		BC0000000000000000000006 /* MediaFixtureFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaFixtureFactory.swift; sourceTree = "<group>"; };
+		BC0000000000000000000007 /* ImageRendererMediaTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageRendererMediaTests.swift; sourceTree = "<group>"; };
+		BC0000000000000000000008 /* VideoRendererMediaTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoRendererMediaTests.swift; sourceTree = "<group>"; };
+		BC0000000000000000000009 /* EditorViewModelMediaTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorViewModelMediaTests.swift; sourceTree = "<group>"; };
+		BC000000000000000000000A /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
+		BC000000000000000000000B /* SquareFitTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SquareFitTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		FF0000000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FA0000000000000000000001 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -49,6 +88,7 @@
 			isa = PBXGroup;
 			children = (
 				CC0000000000000000000002 /* SquareFit */,
+				CD0000000000000000000001 /* SquareFitTests */,
 				CC0000000000000000000007 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -91,6 +131,7 @@
 			isa = PBXGroup;
 			children = (
 				BB0000000000000000000007 /* SquareFitImageRenderer.swift */,
+				BB000000000000000000000D /* UITestSupport.swift */,
 			);
 			path = Utilities;
 			sourceTree = "<group>";
@@ -107,6 +148,7 @@
 			isa = PBXGroup;
 			children = (
 				BB000000000000000000000A /* SquareFit.app */,
+				BC000000000000000000000B /* SquareFitTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -117,6 +159,23 @@
 				BB000000000000000000000C /* Types.swift */,
 			);
 			path = Models;
+			sourceTree = "<group>";
+		};
+		CD0000000000000000000001 /* SquareFitTests */ = {
+			isa = PBXGroup;
+			children = (
+				BC000000000000000000000A /* README.md */,
+				BC0000000000000000000006 /* MediaFixtureFactory.swift */,
+				BC0000000000000000000009 /* EditorViewModelMediaTests.swift */,
+				BC0000000000000000000005 /* ExportSizeTests.swift */,
+				BC0000000000000000000002 /* HexColorTests.swift */,
+				BC0000000000000000000007 /* ImageRendererMediaTests.swift */,
+				BC0000000000000000000003 /* MetadataClassificationTests.swift */,
+				BC0000000000000000000001 /* MetadataEntryTests.swift */,
+				BC0000000000000000000008 /* VideoRendererMediaTests.swift */,
+				BC0000000000000000000004 /* EditorSettingsCodableTests.swift */,
+			);
+			path = SquareFitTests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -139,6 +198,24 @@
 			productReference = BB000000000000000000000A /* SquareFit.app */;
 			productType = "com.apple.product-type.application";
 		};
+		DE0000000000000000000001 /* SquareFitTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 230000000000000000000001 /* Build configuration list for PBXNativeTarget "SquareFitTests" */;
+			buildPhases = (
+				FA0000000000000000000002 /* Sources */,
+				FA0000000000000000000001 /* Frameworks */,
+				FA0000000000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				DA0000000000000000000001 /* PBXTargetDependency */,
+			);
+			name = SquareFitTests;
+			productName = SquareFitTests;
+			productReference = BC000000000000000000000B /* SquareFitTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -151,6 +228,10 @@
 				TargetAttributes = {
 					DD0000000000000000000001 = {
 						CreatedOnToolsVersion = 16.0;
+					};
+					DE0000000000000000000001 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = DD0000000000000000000001;
 					};
 				};
 			};
@@ -168,6 +249,7 @@
 			projectRoot = "";
 			targets = (
 				DD0000000000000000000001 /* SquareFit */,
+				DE0000000000000000000001 /* SquareFitTests */,
 			);
 		};
 /* End PBXProject section */
@@ -178,6 +260,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA0000000000000000000009 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FA0000000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -197,10 +286,35 @@
 				AA0000000000000000000007 /* SquareFitImageRenderer.swift in Sources */,
 				AA0000000000000000000008 /* GlassmorphismModifier.swift in Sources */,
 				AA000000000000000000000A /* Types.swift in Sources */,
+				AA000000000000000000000B /* UITestSupport.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FA0000000000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AB0000000000000000000006 /* MediaFixtureFactory.swift in Sources */,
+				AB0000000000000000000009 /* EditorViewModelMediaTests.swift in Sources */,
+				AB0000000000000000000005 /* ExportSizeTests.swift in Sources */,
+				AB0000000000000000000002 /* HexColorTests.swift in Sources */,
+				AB0000000000000000000007 /* ImageRendererMediaTests.swift in Sources */,
+				AB0000000000000000000003 /* MetadataClassificationTests.swift in Sources */,
+				AB0000000000000000000001 /* MetadataEntryTests.swift in Sources */,
+				AB0000000000000000000008 /* VideoRendererMediaTests.swift in Sources */,
+				AB0000000000000000000004 /* EditorSettingsCodableTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		DA0000000000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DD0000000000000000000001 /* SquareFit */;
+			targetProxy = CE0000000000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		110000000000000000000001 /* Debug */ = {
@@ -380,6 +494,50 @@
 			};
 			name = Release;
 		};
+		120000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = SquareFitTests;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.squarefit.app.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SquareFit.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/SquareFit";
+			};
+			name = Debug;
+		};
+		120000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = SquareFitTests;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.squarefit.app.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SquareFit.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/SquareFit";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -397,6 +555,15 @@
 			buildConfigurations = (
 				110000000000000000000003 /* Debug */,
 				110000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		230000000000000000000001 /* Build configuration list for PBXNativeTarget "SquareFitTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				120000000000000000000001 /* Debug */,
+				120000000000000000000002 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -20,6 +20,7 @@ struct ControlsView: View {
         }
         .padding(16)
         .glassPanel()
+        .accessibilityIdentifier("controls.panel")
         .confirmationDialog(
             "Reset \(resetTarget?.label ?? "Edit")?",
             isPresented: Binding {
@@ -107,6 +108,7 @@ struct ControlsView: View {
             }
         }
         .pickerStyle(.segmented)
+        .accessibilityIdentifier("controls.editGroup")
     }
 
     private var groupHeader: some View {
@@ -227,6 +229,7 @@ struct ControlsView: View {
                 }
             }
             .pickerStyle(.segmented)
+            .accessibilityIdentifier("outputModePicker")
 
             Label(viewModel.outputMode.detail, systemImage: viewModel.outputMode.icon)
                 .font(.caption)
@@ -325,6 +328,7 @@ struct ControlsView: View {
                 Slider(value: $viewModel.scale, in: 0.3...1.0, step: 0.01)
                     .tint(.blue)
                     .accessibilityLabel(viewModel.selectedMediaKind == .video ? "Video padding" : "Image scale")
+                    .accessibilityIdentifier("scaleSlider")
 
                 Image(systemName: "photo")
                     .font(.title3)
@@ -356,12 +360,14 @@ struct ControlsView: View {
                         viewModel.rotateCounterClockwise()
                     }
                 }
+                .accessibilityIdentifier("rotation.left")
 
                 RotationButton(title: "Right", systemImage: "rotate.right") {
                     withAnimation(.spring(response: 0.3)) {
                         viewModel.rotateClockwise()
                     }
                 }
+                .accessibilityIdentifier("rotation.right")
             }
         }
     }
@@ -421,6 +427,7 @@ struct ControlsView: View {
                 }
             }
             .pickerStyle(.segmented)
+            .accessibilityIdentifier("exportQualityPicker")
 
             HStack {
                 Text(viewModel.exportQuality.detail)
@@ -456,6 +463,7 @@ struct ControlsView: View {
             Slider(value: $viewModel.hdrBoost, in: -1.0...1.0, step: 0.1)
                 .tint(.orange)
                 .accessibilityLabel("HDR brightness adjustment")
+                .accessibilityIdentifier("hdrSlider")
 
             Text("Original Frame preserves source video dynamic range when no visual adjustment is applied.")
                 .font(.caption)
@@ -717,6 +725,7 @@ private struct EditControlPanelButton: View {
                 }
         )
         .accessibilityLabel(label)
+        .accessibilityIdentifier("panel.\(label)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -764,6 +773,7 @@ private struct BackgroundButton: View {
         .scaleEffect(isSelected ? 1.04 : 1.0)
         .animation(.spring(response: 0.3), value: isSelected)
         .accessibilityLabel(type.label)
+        .accessibilityIdentifier("background.\(type.rawValue)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -839,6 +849,7 @@ private struct CustomBackgroundColorPicker: View {
         .buttonStyle(.plain)
         .contentShape(Rectangle())
         .accessibilityLabel("Custom background color")
+        .accessibilityIdentifier("background.custom")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -927,6 +938,7 @@ private struct GradientPresetButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(preset.label)
+        .accessibilityIdentifier("gradient.\(preset.rawValue)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -984,6 +996,7 @@ private struct AspectRatioButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(ratio.rawValue), \(ratio.description)")
+        .accessibilityIdentifier("ratio.\(ratio.rawValue)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -1083,6 +1096,7 @@ private func frameActions(
         .buttonStyle(.bordered)
         .controlSize(.regular)
         .disabled(isDisabled)
+        .accessibilityIdentifier("frame.refresh")
 
         Button(action: exportAction) {
             Label("Export Still", systemImage: "photo")
@@ -1090,6 +1104,7 @@ private func frameActions(
         .buttonStyle(.borderedProminent)
         .controlSize(.regular)
         .disabled(isDisabled)
+        .accessibilityIdentifier("frame.exportStill")
     }
 }
 
@@ -1160,5 +1175,17 @@ private struct FrameTimelineScrubber: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Frame position")
         .accessibilityValue("\(Int(position * 100)) percent")
+        .accessibilityIdentifier("frame.position")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment:
+                position = min(1, position + 0.1)
+            case .decrement:
+                position = max(0, position - 0.1)
+            @unknown default:
+                break
+            }
+            onScrubEnded()
+        }
     }
 }

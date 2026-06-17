@@ -2,35 +2,34 @@
 
 Unit tests for the logic most prone to silent regression: metadata
 classification, export-size math, metadata-entry computed properties, hex color
-round-trips, and `EditorSettings` Codable defaulting. Added for audit finding
-**B08** (see `docs/codebase-audit-followup.md`).
+round-trips, `EditorSettings` Codable defaulting, and fake media import/export
+behavior.
 
-## Wiring the test target (one-time, in Xcode)
+The `SquareFitTests` target is wired into `SquareFit.xcodeproj` and the shared
+`SquareFit` scheme. Run the suite with:
 
-These source files are committed but are **not yet attached to a test target** —
-a Unit Testing Bundle can't be created or validated in the headless environment
-where they were written. To run them:
+```sh
+xcodebuild test \
+  -project SquareFit.xcodeproj \
+  -scheme SquareFit \
+  -destination 'platform=iOS Simulator,name=iPhone 17'
+```
 
-1. In Xcode: **File ▸ New ▸ Target… ▸ Unit Testing Bundle**, name it
-   `SquareFitTests`, with the host application set to `SquareFit`.
-2. Remove the auto-generated sample test file, then add the existing files in
-   this folder to the new target (check "SquareFitTests" target membership).
-3. Ensure the `SquareFit` target's Debug build has **Enable Testability = YES**
-   (the default) so `@testable import SquareFit` resolves.
-4. Run with **⌘U**, or:
+## Media Fixtures
 
-   ```sh
-   xcodebuild test \
-     -project SquareFit.xcodeproj \
-     -scheme SquareFit \
-     -destination 'platform=iOS Simulator,name=iPhone 17'
-   ```
+The media tests generate tiny fake pictures and videos at runtime instead of
+committing binary fixtures. Coverage includes image metadata stripping/keeping,
+dimension normalization, video passthrough metadata preferences, framed video
+composition sizing, and `EditorViewModel` export/frame-selection state.
 
-## What is not yet covered
+## E2E UI Flows
 
-The renderer internals (`ExportSizeGuard` 50 MP cap, rotation bounding,
-`metadataDictionary` / `normalizedMetadataValue`, video composition) are
-`private`. Exercising them directly would need small visibility changes
-(e.g. `internal` + `@testable`) or extracting the math into testable helpers.
-That refactor is left as a follow-up; the current tests cover the
-internal-visibility surface without changing production access levels.
+End-to-end click/tap flows live in `.maestro/` and run through Maestro against
+the iOS Simulator:
+
+```sh
+scripts/maestro-e2e.sh
+```
+
+Those flows launch the app with a debug-only fixture mode, load generated photo
+and video media, tap the visible editor controls, and assert the resulting UI.

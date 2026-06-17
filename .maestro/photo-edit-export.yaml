@@ -1,0 +1,28 @@
+appId: com.squarefit.app
+---
+- launchApp:
+    clearState: true
+    arguments:
+      squarefitUITesting: true
+- assertVisible:
+    id: "uitest.loadPhoto"
+- tapOn:
+    id: "uitest.loadPhoto"
+- assertVisible: "Photo loaded. No export."
+- tapOn:
+    id: "panel.Rotate"
+- tapOn: "Right"
+- assertVisible: "90 deg"
+- tapOn: "Border"
+- tapOn:
+    id: "panel.Ratio"
+- scrollUntilVisible:
+    element:
+      id: "ratio.9:16"
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: "ratio.9:16"
+- tapOn:
+    id: "toolbar.export"
+- assertVisible: "Copy"

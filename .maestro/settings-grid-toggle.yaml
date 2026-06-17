@@ -1,0 +1,16 @@
+appId: com.squarefit.app
+---
+- launchApp:
+    clearState: true
+    arguments:
+      squarefitUITesting: true
+- tapOn:
+    id: "uitest.loadPhoto"
+- assertVisible: "Photo loaded. No export."
+- tapOn:
+    id: "toolbar.settings"
+- assertVisible: "Settings"
+- tapOn:
+    id: "settings.gridOverlay"
+- tapOn: "Done"
+- assertVisible: "Photo loaded. No export."

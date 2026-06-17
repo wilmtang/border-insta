@@ -128,6 +128,7 @@ struct ImageEditorView: View {
         )
         .shadow(color: .black.opacity(0.14), radius: 18, x: 0, y: 10)
         .accessibilityLabel(isVideo ? "Video preview" : viewModel.isLivePhoto ? "Live Photo preview" : "Image preview")
+        .accessibilityIdentifier(isVideo ? "preview.video" : viewModel.isLivePhoto ? "preview.livePhoto" : "preview.image")
         .onAppear {
             configurePlayer(for: playableURL)
         }

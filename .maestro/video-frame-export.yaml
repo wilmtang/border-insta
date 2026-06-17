@@ -1,0 +1,20 @@
+appId: com.squarefit.app
+---
+- launchApp:
+    clearState: true
+    arguments:
+      squarefitUITesting: true
+- assertVisible:
+    id: "uitest.loadVideo"
+- tapOn:
+    id: "uitest.loadVideo"
+- assertVisible: "Video loaded. No export."
+- tapOn:
+    id: "panel.Frame"
+- scrollUntilVisible:
+    element: "Export Still"
+    direction: DOWN
+    timeout: 10000
+- tapOn: "Refresh"
+- tapOn: "Export Still"
+- assertVisible: "Copy"

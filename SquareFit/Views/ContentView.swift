@@ -18,6 +18,12 @@ struct ContentView: View {
 
                 ScrollView {
                     VStack(spacing: 20) {
+                        #if DEBUG
+                        if SquareFitUITestMode.isEnabled {
+                            UITestFixturePanel(viewModel: viewModel)
+                        }
+                        #endif
+
                         if viewModel.hasSelectedMedia {
                             PreviewStage(
                                 viewModel: viewModel,
@@ -34,11 +40,19 @@ struct ContentView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 20)
                 }
+                .accessibilityIdentifier("content.scroll")
             }
             .navigationTitle("SquareFit")
             .toolbar { editorToolbar }
         }
         .task {
+            #if DEBUG
+            if SquareFitUITestMode.isEnabled {
+                viewModel.resetForUITesting()
+                return
+            }
+            #endif
+
             await viewModel.restoreRestorableSessionIfNeeded()
         }
         .onChange(of: viewModel.selectedItem) {
@@ -103,6 +117,7 @@ struct ContentView: View {
                         viewModel.reset()
                     }
                 }
+                .accessibilityIdentifier("toolbar.reset")
             }
         }
 
@@ -112,12 +127,14 @@ struct ContentView: View {
             } label: {
                 Label("Settings", systemImage: "gearshape")
             }
+            .accessibilityIdentifier("toolbar.settings")
 
             Button {
                 isBatchPresented = true
             } label: {
                 Label("Batch", systemImage: "tray.full")
             }
+            .accessibilityIdentifier("toolbar.batch")
 
             if viewModel.hasSelectedMedia {
                 PhotosPicker(
@@ -126,6 +143,7 @@ struct ContentView: View {
                 ) {
                     Label("Change Media", systemImage: "photo.on.rectangle.angled")
                 }
+                .accessibilityIdentifier("toolbar.changeMedia")
 
                 Button {
                     Task { await viewModel.exportCurrentMedia() }
@@ -139,6 +157,7 @@ struct ContentView: View {
                     }
                 }
                 .disabled(viewModel.isExporting)
+                .accessibilityIdentifier("toolbar.export")
             }
         }
     }
@@ -198,6 +217,7 @@ struct PreviewStage: View {
         .frame(height: stageHeight)
         .frame(maxWidth: .infinity)
         .glassPanel()
+        .accessibilityIdentifier("preview.stage")
     }
 
     private var stageHeight: CGFloat {
@@ -235,7 +255,9 @@ struct SettingsView: View {
             if matches("grid overlay photo editor rule of thirds") {
                 Section("Editor") {
                     Toggle("Show grid overlay", isOn: $viewModel.preferences.showGridOverlay)
+                        .accessibilityIdentifier("settings.gridOverlay")
                     Toggle("Show metadata info button", isOn: $viewModel.preferences.showInfoButton)
+                        .accessibilityIdentifier("settings.metadataInfoButton")
                 }
             }
 
